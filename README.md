@@ -98,6 +98,14 @@ SQLite 存本机、图片存本地、可完全离线运行。配 LLM 用你自�
 
 需要 **Node.js ≥ 22.5**（使用内置 `node:sqlite`）。
 
+### Windows 一键后台启动
+
+双击 **`start-catch.bat`** —— 服务在后台运行，关掉任何窗口都不影响；
+想停止时双击 **`stop-catch.bat`**（按 PID 精确停止，不误伤其他进程）。
+自动读取 `.env`，无需其他操作。
+
+### 手动启动
+
 ```bash
 git clone https://github.com/leeh22464-oss/trove.git
 cd trove
