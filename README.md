@@ -120,17 +120,18 @@ npm run dev     # 开发模式，文件变更自动重启
 
 然后在任何网页：**右键 → 保存到 Catch**，或点页面上的 Catch 浮球 →「抓当前评论」/「存当前页」。
 
-### 配置 LLM（可选，不配也能用）
+### 配置方式（两种，任选）
 
-不配置时清洗走规则、分类走启发式；配置后解锁 AI 总结 / 图解 / 智能插图。OpenAI 兼容接口：
+**方式一：`.env` 文件（推荐）** —— 复制 `.env.example` 为 `.env` 填好，`npm start` 自动加载，无需任何额外参数：
 
 ```bash
-curl -X PUT http://127.0.0.1:5173/api/settings \
-  -H "Content-Type: application/json" \
-  -d '{"llm_base_url":"https://api.deepseek.com","llm_model":"deepseek-chat"}'
+cp .env.example .env   # 填入 CATCH_LLM_BASE_URL / CATCH_LLM_MODEL / CATCH_LLM_API_KEY
+npm start
 ```
 
-API Key 建议用环境变量 `CATCH_LLM_API_KEY`（复制 `.env.example` 为 `.env`，用 `node --env-file=.env` 启动）。
+已存在的同名环境变量优先于 `.env`；也可以直接在 shell 里 `export`。
+
+**方式二：网页设置页** —— 打开 `http://127.0.0.1:5173` → 设置，逐项填写（LLM / OCR / 自动化开关 / token），保存即生效。环境变量会覆盖网页里保存的值。
 
 ---
 

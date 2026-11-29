@@ -1,4 +1,5 @@
 // Catch 服务端：Fastify + 鉴权 + SSE + 静态资源。
+import './env.js'; // 必须第一个：加载 .env 后再读 process.env
 import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';

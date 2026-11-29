@@ -14,6 +14,8 @@ export function ensureDataDirs() {
 const SECRET_KEYS = new Set(['llm_api_key', 'paddle_token']);
 const ENV_MAP = {
   llm_api_key: 'CATCH_LLM_API_KEY',
+  llm_base_url: 'CATCH_LLM_BASE_URL',
+  llm_model: 'CATCH_LLM_MODEL',
   paddle_token: 'CATCH_PADDLE_TOKEN',
 };
 
