@@ -1,134 +1,211 @@
-# Catch
+<div align="center">
 
-本地优先的 Prompt / Skill 收集整理工具。把散落在各平台的 prompt、skill、聊天记录和截图收进一个本机数据库，自动清洗冗余、提取图片文字，并由 AI **给出分类方案，你确认后一键应用**。
+# Catch · 捞干货
 
-自带三栏式网页界面（导航 / 列表 / 详情，支持浅深色切换和手机布局）。接口见 [docs/API.md](docs/API.md)，需求见 [PRD.md](PRD.md)。
+**本地优先的 AI 内容收集与再加工工具**
 
-## 能做什么
+把散落在小红书、B 站、知乎、公众号里的干货 —— prompt、长文、**几百条评论** —— 一键收进本机数据库。
+自动清洗、识别图片文字、AI 总结观点、生成图解。**你的数据只存在你自己的电脑上。**
 
-- **多种抓取方式**：粘贴文本、粘贴链接（自动抓取正文）、上传图片、多条文本批量入库（传 `split: true`，用单独一行 `=====` 分隔；默认整段算一条，因为 prompt 和 SKILL.md 本身常含空行和 `---`）。
-- **聊天记录导入**：ChatGPT 导出、Claude 导出、纯文本对话，自动挑出像 prompt 的用户消息，由你勾选后入库。
-- **图片 OCR**：按链路依次尝试 PaddleOCR 托管 API → 自建 PaddleOCR 服务 → 多模态大模型。
-- **清洗冗余**：规则去掉界面残留（点赞、收藏、转发等），代码块受保护不被误删；配置了 LLM 后再识别 prompt 主体。
-- **原文永不丢**：`raw` 始终保留，清洗后的正文可一键还原，每次修改都有版本历史。
-- **AI 分类（先方案后落库）**：生成方案时不写任何数据；你可以逐条改标签、改集合、排除条目，确认后一次应用，并支持整体撤销。
-- **搜索**：中文子串搜索，支持 `tag:` `kind:` `source:` `status:` `is:favorite` `has:image`、`"短语"`、`-排除`。
-- **Skill 支持**：校验 `SKILL.md`，附带文件，导出为 zip。
-- **导出**：JSON、Obsidian 笔记（zip 或写入指定 vault 目录）、`prompts.md`。
+[![Node](https://img.shields.io/badge/Node-%E2%89%A522.5-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Tests](https://img.shields.io/badge/tests-171%20passing-brightgreen)]()
+[![Local-first](https://img.shields.io/badge/data-local--only-orange)]()
+
+![Catch 主界面](docs/img/main-ui.png)
+
+</div>
+
+---
+
+## 为什么是 Catch
+
+收藏夹的死穴是「收了就忘」——链接躺在收藏夹里，你永远不会再点开。
+Catch 的思路不同：**抓取只是起点，AI 帮你把内容「消化」成可直接用的东西**。
+
+<table>
+<tr>
+<td width="50%">
+
+### 💬 评论区一键变观点报告
+浏览器扩展点一下，自动滚动加载、展开楼中楼、**高赞评论优先**，几百条评论 → AI 提炼出共识、分歧、经验、待核实问题。
+
+适合：看完视频想知道「大家都怎么说」、调研一个话题的舆论风向、把评论区当用户调研素材。
+
+</td>
+<td width="50%">
+
+### 📊 长文一键变图解
+把干货长文变成结构化的信息图：因果链、分组归类、时间线、矩阵象限、流程图……按内容结构自动选版式，Apple 风排版，可直接当配图发。
+
+适合：知识博主做配图、把长文变成一图流、整理学习笔记。
+
+</td>
+</tr>
+<tr>
+<td>
+
+### 🖼️ 智能插图
+选中正文任意位置，AI 视觉模型自动圈出信息区，裁切成精致配图插回原文。
+
+</td>
+<td>
+
+### 🔒 本地优先，数据不出门
+SQLite 存本机、图片存本地、可完全离线运行。配 LLM 用你自己的 API Key（DeepSeek / OpenAI 兼容），**没有中间商、没有账号体系、没有订阅**。
+
+</td>
+</tr>
+</table>
+
+---
+
+## 核心功能
+
+### 多渠道抓取
+| 渠道 | 方式 |
+|---|---|
+| 🌐 网页 | 粘贴链接自动抓正文（Readability 正文提取） |
+| 📱 浏览器扩展 | Chrome / Edge MV3：右键菜单、快捷键、浮球一键存页面 / 选区 / **评论区** |
+| 📸 截图 | 直接 `Ctrl+V` 贴图入库，自动 OCR 识别文字 |
+| 💬 聊天记录 | ChatGPT / Claude 导出、纯文本对话，自动挑出 prompt 入库 |
+| 📋 批量 | `=====` 分隔多条一次入库 |
+
+### 评论抓取（扩展「只抓评论区」）
+- **平台专用提取**：小红书、B 站（含 Shadow DOM / lit 组件穿透）、知乎、微博、微信公众号
+- **高赞优先**：B 站按点赞数排序，100 条限额内高赞评论优先进入 AI 总结
+- **楼中楼展开**：自动点开「共 N 条回复」，深层讨论不丢
+- **可选自动滚动**：懒加载评论区自动滚动加载（默认关闭，防卡顿）
+- **抓完直达**：toast 带「查看」按钮，一键跳到 Catch 详情页看总结
+
+### AI 能力（可选配置，OpenAI 兼容接口）
+- **评论总结**：共识 / 分歧 / 经验建议 / 待核实问题 四段式报告
+- **内容分类**：先生成方案、你逐条确认后才落库，支持整体撤销
+- **标签治理**：嵌套标签、别名合并、pending 审批，防止 AI 标签爆炸
+- **图解生成**：11 种结构化组件按内容自动选型
+- **智能插图**：视觉模型圈信息区 → 裁切 → 插回正文
+
+### 工程细节
+- **原文永不丢**：`raw` 全量保留，清洗/AI 改写一键还原，版本历史可回溯
+- **防幻觉校验**：AI 改写需通过重叠率 + 覆盖率双重校验，过度精简自动拒绝
+- **图片 OCR**：PaddleOCR 托管 → 自建服务 → 多模态 LLM 三级降级链
+- **智能搜索**：中文子串 + `tag:` `kind:` `source:` `is:favorite` `has:image` 语法
+- **导出**：JSON / Obsidian vault / `prompts.md` / Skill zip
+
+---
 
 ## 快速开始
 
-需要 Node.js 22.5 及以上（使用内置 `node:sqlite`，开发和测试环境为 Node 24）。
+需要 **Node.js ≥ 22.5**（使用内置 `node:sqlite`）。
 
 ```bash
+git clone https://github.com/leeh22464-oss/trove.git
+cd trove
 npm install
 npm start
 ```
 
-打开 `http://127.0.0.1:5173`。默认只监听本机，数据保存在 `./data`（数据库 `catch.db` 和图片 `assets/`）。
-
-界面用法：在底部抓取栏粘贴文本、链接，或直接 `Ctrl+V` 贴截图；`/` 聚焦搜索，`j`/`k` 切换条目，`c` 复制，`s` 收藏；右上角可切换深浅主题。分类方案在左侧导航「分类方案」里生成、修改、一键应用，应用后可撤销。
+打开 `http://127.0.0.1:5173` —— 默认只监听本机，数据存在 `./data/`。
 
 ```bash
-npm test      # 运行全部测试
-npm run dev   # 文件变更后自动重启
+npm test        # 171 个测试
+npm run dev     # 开发模式，文件变更自动重启
 ```
 
-先试一下抓取：
+### 安装浏览器扩展（评论抓取 / 一键存网页必备）
+
+1. 确保 Catch 服务在跑（默认 `http://127.0.0.1:5173`）
+2. `chrome://extensions` → 开启**开发者模式** → **加载已解压的扩展程序** → 选 `extension/` 目录
+3. 点扩展图标 → 设置服务地址 `http://127.0.0.1:5173` 和 token（在 Catch 网页 → 设置里复制 `capture_token`）→ 测试连接
+
+然后在任何网页：**右键 → 保存到 Catch**，或点页面上的 Catch 浮球 →「抓当前评论」/「存当前页」。
+
+### 配置 LLM（可选，不配也能用）
+
+不配置时清洗走规则、分类走启发式；配置后解锁 AI 总结 / 图解 / 智能插图。OpenAI 兼容接口：
 
 ```bash
-curl -X POST http://127.0.0.1:5173/api/capture \
+curl -X PUT http://127.0.0.1:5173/api/settings \
   -H "Content-Type: application/json" \
-  -d '{"text":"你是一名资深代码审查员。请逐条指出下面代码的问题并给出修改建议：\n{{code}}"}'
-
-curl "http://127.0.0.1:5173/api/items?q=代码审查"
+  -d '{"llm_base_url":"https://api.deepseek.com","llm_model":"deepseek-chat"}'
 ```
 
-## 配置
+API Key 建议用环境变量 `CATCH_LLM_API_KEY`（复制 `.env.example` 为 `.env`，用 `node --env-file=.env` 启动）。
 
-配置分两处：环境变量，和 `PUT /api/settings` 保存到数据库的设置项。环境变量优先于数据库里的值。
+---
 
-| 环境变量 | 作用 | 默认 |
-| --- | --- | --- |
-| `HOST` | 监听地址 | `127.0.0.1` |
-| `PORT` | 监听端口 | `5173` |
-| `CATCH_DATA_DIR` | 数据目录 | `./data` |
-| `CATCH_LLM_API_KEY` | LLM 的 API Key | 空 |
-| `CATCH_PADDLE_TOKEN` | PaddleOCR 托管 API 的 token | 空 |
+## 实际效果
 
-服务**不会自动读取 `.env` 文件**。复制 `.env.example` 为 `.env` 后这样启动：
+### 评论区 → AI 观点报告
 
-```bash
-node --env-file=.env --disable-warning=ExperimentalWarning src/server.js
-```
+![评论总结](docs/img/detail-comments.png)
 
-### 配置 LLM（可选）
+*小红书视频下几百条评论 → 共识、分歧、经验、待核实问题，30 秒读完评论区的「水温」。*
 
-不配置也能用：清洗走规则，分类走启发式。配置后可识别 prompt 主体、生成更好的标签和集合建议。接口为 OpenAI 兼容格式：
+### 长文 → 结构化图解
 
-```bash
-curl -X PUT http://127.0.0.1:5173/api/settings -H "Content-Type: application/json" \
-  -d '{"llm_base_url":"https://api.openai.com/v1","llm_model":"gpt-4o-mini"}'
-```
+![图解详情](docs/img/detail-diagram.png)
 
-API Key 建议用环境变量 `CATCH_LLM_API_KEY`。配置后用 `POST /api/settings/test-llm` 测试连通性。
+*干货长文自动拆解为流程图 / 因果链 / 分组归类，按内容结构选版式，可直接当配图。*
 
-### 配置 OCR
+### 清洗后的正文
 
-链路由设置项 `ocr_chain` 决定，默认 `paddle-hosted,paddle-selfhost,vision-llm`，前一项失败自动用下一项。
+![清洗详情](docs/img/detail-clean.png)
 
-1. **paddle-hosted**：百度 AI Studio 的 PaddleOCR 托管服务，有每日免费额度。在 AI Studio 获取 access token，设置 `CATCH_PADDLE_TOKEN`。注意图片会上传到百度服务器。
-2. **paddle-selfhost**：自己用 `paddlex --serve` 起服务，默认地址 `http://localhost:8080`（设置项 `paddle_selfhost_url`），图片不出本机。
-3. **vision-llm**：使用上面配置的多模态 LLM。
+*去掉点赞收藏等界面噪音，代码块完整保留，随时可还原原文。*
 
-用 `POST /api/settings/test-ocr` 检查各环节是否可用。
+---
 
-> 托管 API 的协议目前只用 mock 测试过，没有用真实 token 验证。第一次使用请上传一张真实图片确认效果，遇到问题请反馈。
+## 技术栈
 
-## 分类流程
-
-```
-POST /api/classify/plans            生成草稿方案（不写任何数据）
-PATCH /api/classify/plans/:id       修改：每条的标签、集合、是否排除，以及标签合并
-POST /api/classify/plans/:id/apply  确认后一次应用（事务，失败整体回滚）
-POST /api/classify/plans/:id/undo   整体撤销
-```
-
-方案里的新标签只有在 apply 时才会创建。撤销会还原条目的标签和集合，并删除这次新建的标签和集合；被合并掉的标签不会恢复，响应里 `merge_reverted` 会如实告知。
+| 层 | 技术 |
+|---|---|
+| 服务端 | Node.js + Fastify + 内置 `node:sqlite`（零原生依赖） |
+| 前端 | 原生 HTML/CSS/JS，零构建，Web Awesome + marked + DOMPurify |
+| 扩展 | Chrome MV3，Shadow DOM 穿透（B 站 lit 组件 `__data` 直读） |
+| AI | OpenAI 兼容接口（DeepSeek / GPT / Claude 均可） |
+| 图片 | sharp 裁切 + PaddleOCR / 多模态 LLM 识别 |
 
 ## 安全说明
 
-- 默认只监听本机。若改成 `0.0.0.0`，等于向局域网公开你的全部数据，且读接口没有鉴权，请不要这样做。
-- 写接口：同源或无 Origin 的请求（如 curl）可用；跨源请求只允许浏览器扩展 Origin 或带 `Authorization: Bearer <capture_token>`。token 在 `GET /api/settings` 中可见，可用 `POST /api/settings/reset-token` 重置。
-- 抓取链接和远程图片有 SSRF 防护：拒绝内网、环回、链路本地地址，包括 IPv6 映射形式，并限制重定向次数和响应大小。命中时返回 400。
-- 设置接口返回的密钥是掩码；把掩码值原样存回不会覆盖真实密钥。
+- 默认仅监听 `127.0.0.1`，**不要改成 `0.0.0.0`**（数据无鉴权）
+- SSRF 防护：拒绝内网 / 环回 / 链路本地地址，限制重定向与响应大小
+- 写接口需同源或 `Authorization: Bearer <capture_token>`，密钥掩码存储
+- 评论抓取只取公开可见内容，不绕过登录墙与付费墙
 
-## 目录
+## 目录结构
 
 ```
-src/server.js      路由、鉴权、SSE
-src/capture.js     抓取入库
-src/clean.js       规则清洗
-src/plans.js       分类方案
-src/tags.js        标签（支持 a/b 层级、别名、合并）
-src/search.js      搜索语法与查询
-src/ocr/           OCR 链路
-src/importers/     聊天与 Obsidian 导入
-src/security.js    SSRF、Origin 校验
-public/            前端（原生 HTML/CSS/JS，零构建）
-public/vendor/     前端依赖：Web Awesome、marked、DOMPurify（见 public/vendor/README.md）
-test/              测试
+src/server.js      路由、鉴权、SSE 实时推送
+src/capture.js     抓取入库（去重、图片资产）
+src/clean.js       规则清洗（保留 raw 原文）
+src/jobs.js        后台任务队列（指数退避重试）
+src/llm.js         LLM 客户端 + 防幻觉校验
+src/diagram.js     图解生成（内容驱动选型）
+src/figures.js     智能插图（视觉模型+裁切）
+src/plans.js       AI 分类方案（先方案后落库）
+src/search.js      搜索语法
+extension/         Chrome / Edge MV3 扩展
+public/            三栏式 Web 界面
+test/              171 个测试
 ```
-
-前端按《UI 设计规范手册》设计：主色 `#90e203`，灰阶 H82 S20，间距 4px 基数。设计 token 在 `public/css/tokens.css`。
 
 ## 已知限制
 
-- 浏览器扩展、书签小工具、PWA 分享入口未实现（`/capture` 只是一个最简回退表单）。
-- Obsidian vault 导入接口已有，但未做界面和专项验证。
-- 单次分类方案最多处理 50 条，超出会标记 `truncated`。
-- 使用了 Node 的实验性 SQLite 模块，启动脚本已屏蔽相应警告。
+- 分类方案单次最多处理 50 条；评论抓取上限 100 条（LLM 上下文约束，高赞优先）
+- 扩展为开发者模式安装（未上架商店）；Obsidian vault 导入未做界面
+- 使用 Node 实验性 SQLite 模块（22.5+）
 
 ## 许可证
 
-MIT
+[MIT](LICENSE)
+
+---
+
+<div align="center">
+
+**如果这个项目对你有用，欢迎 ⭐ Star**
+
+Made with ❤️ for people who actually read what they collect.
+
+</div>
