@@ -4,10 +4,11 @@ import { state, emit } from './state.js';
 let item = null;
 let editing = false;
 let draft = '';
+let previewMode = false;
 
 export const current = () => item;
 
-const SOURCE_TYPE = { manual: '手动', web: '网页', image: '图片', import: '导入', merge: '合并' };
+const SOURCE_TYPE = { manual: '手动', web: '网页', image: '图片', comments: '评论区', import: '导入', merge: '合并' };
 
 function placeholders(text) {
   const set = new Set();
@@ -75,9 +76,11 @@ function render(animate = true) {
   const it = item;
   const trash = it.status === 'trash';
   const vars = placeholders(it.content);
-  const src = it.source_url ? `<a href="${esc(it.source_url)}" target="_blank" rel="noopener noreferrer">${esc(it.source_platform || it.source_url)}</a>` : (SOURCE_TYPE[it.source_type] || '');
-  const imgs = (it.assets || []).filter((a) => a.sha256 && a.kind !== 'inline');
-  const processing = it.processing ? `<span class="busy">${icon('loader', 'ico-sm')} 正在处理：${esc(it.processing)}</span>` : '';
+  const src = it.source_url ? `${it.source_type === 'comments' ? '评论区 · ' : ''}<a href="${esc(it.source_url)}" target="_blank" rel="noopener noreferrer">${esc(it.source_platform || it.source_url)}</a>` : (SOURCE_TYPE[it.source_type] || '');
+  const imgs = (it.assets || []).filter((a) => a.sha256 && a.kind !== 'inline' && a.kind !== 'diagram');
+  const diagram = (it.assets || []).find((a) => a.kind === 'diagram');
+  const processingLabel = { classify: 'AI 整理', clean: '清洗', ocr: '图片识别', 'summarize-comments': '评论总结' };
+  const processing = it.processing ? `<span class="busy">${icon('loader', 'ico-sm')} 正在处理：${esc(it.processing.split(',').map((type) => processingLabel[type] || type).join('、'))}</span>` : '';
 
   $('#detail').innerHTML = `<div class="d-wrap${animate ? ' d-enter' : ''}">
     <div class="d-top">
@@ -102,11 +105,12 @@ function render(animate = true) {
     ${imgs.length ? `<div class="d-images">${imgs.map((a, i) => `<figure><button type="button" class="img-open" data-i="${i}" aria-label="查看大图"><img src="/api/assets/${a.id}/file" alt="${esc(it.title)} 的配图" loading="lazy"></button><figcaption>${a.ocr_state === 'done' ? '已识别文字' : a.ocr_state === 'pending' ? '识别中…' : esc(a.ocr_state || '')}</figcaption><button type="button" class="img-del" data-asset="${a.id}" aria-label="删除图片" title="删除图片">${icon('x', 'ico-sm')}</button></figure>`).join('')}</div>` : ''}
     <div class="body-box">
       <div class="bar"><span class="grow">正文</span>
+        ${diagram && !trash ? `<button class="btn sm ghost" type="button" id="btnViewDiagram" title="查看 AI 生成的图解">${icon('bar-chart-3', 'ico-sm')}查看图解</button>` : ''}
         ${trash ? '' : editing
-          ? `<button class="btn sm ghost" type="button" id="btnInsImg" title="在光标处插入图片">${icon('image', 'ico-sm')}插图</button><button class="btn sm" type="button" id="btnCancelEdit">取消</button><button class="btn sm primary" type="button" id="btnSaveEdit">保存</button>`
+          ? `<button class="btn sm ghost" type="button" id="btnInsImg" title="在光标处插入图片">${icon('image', 'ico-sm')}插图</button><button class="btn sm" type="button" id="btnPreview">${icon('eye', 'ico-sm')}${previewMode ? '编辑' : '预览'}</button><button class="btn sm" type="button" id="btnCancelEdit">取消</button><button class="btn sm primary" type="button" id="btnSaveEdit">保存</button>`
           : `<button class="btn sm ghost" type="button" id="btnEdit">${icon('pencil', 'ico-sm')}编辑</button>`}
       </div>
-      ${editing ? `<textarea class="md-edit" id="edBody" aria-label="正文">${esc(draft || it.content)}</textarea>` : `<div class="md" id="mdBody">${renderMd(it.content)}</div>`}
+      ${editing ? (previewMode ? `<div class="md" id="mdBody">${renderMd(draft || it.content)}</div>` : `<textarea class="md-edit" id="edBody" aria-label="正文">${esc(draft || it.content)}</textarea>`) : `<div class="md" id="mdBody">${renderMd(it.content)}</div>`}
     </div>
     ${vars.length && !editing ? `<div class="vars"><span>变量</span>${vars.map((v) => `<code>${esc(v)}</code>`).join('')}</div>` : ''}
     ${it.kind === 'skill' ? `<div id="skillCheck"></div>` : ''}
@@ -141,7 +145,7 @@ async function loadVersions() {
   if (!box || !item) return;
   const list = await get(`/api/items/${item.id}/versions`);
   if (!list.length) { box.innerHTML = '<span class="hint">暂无历史版本。每次编辑或应用方案前都会自动保存。</span>'; return; }
-  const REASON = { edit: '编辑', plan_apply: '应用分类方案', restore_raw: '还原原文', reclean: '重新清洗', classify: 'AI 整理', 'pre-rollback': '回滚前', batch_tag: '批量打标签', batch_status: '批量改状态' };
+  const REASON = { edit: '编辑', plan_apply: '应用分类方案', restore_raw: '还原原文', reclean: '重新清洗', classify: 'AI 整理', comment_summary: 'AI 评论总结', 'pre-rollback': '回滚前', batch_tag: '批量打标签', batch_status: '批量改状态' };
   box.innerHTML = `<ul class="rows">${list.map((v) => `<li><span class="grow">${esc(REASON[v.reason] || v.reason)} · ${timeAgo(v.created_at)}</span><button class="btn sm" type="button" data-rollback="${v.id}">回滚到此</button><button class="btn sm ghost" type="button" data-ver="${v.id}">对比</button></li>`).join('')}</ul><div id="verDiff"></div>`;
 }
 
@@ -168,6 +172,13 @@ function bind() {
   on('#btnRestore', async () => { await post(`/api/items/${it.id}/restore`); toast('已恢复到收件箱'); emit('refresh'); await showItem(it.id); });
   on('#btnEdit', () => { editing = true; draft = ''; render(); $('#edBody')?.focus(); });
   on('#btnCancelEdit', () => { editing = false; draft = ''; render(); });
+  on('#btnPreview', () => { previewMode = !previewMode; render(); });
+  on('#btnViewDiagram', () => {
+    // diagram 在 render 作用域，bind 里访问不到——现场从 item.assets 查
+    const dg = (it.assets || []).find((a) => a.kind === 'diagram');
+    if (!dg) { toast('还没有生成图解，可在「更多 → 生成图解」创建', { error: true }); return; }
+    try { openDiagram(dg.id, it.title); } catch (e) { toast('打开失败：' + e.message, { error: true }); console.error(e); }
+  });
   on('#btnInsImg', () => {
     pickImages(async (files) => {
       const ta = $('#edBody');
@@ -194,7 +205,8 @@ function bind() {
     ta.oninput = () => { draft = ta.value; };
   }
   on('#btnSaveEdit', async () => {
-    const content = $('#edBody').value, title = $('#edTitle').value.trim();
+    const edEl = $('#edBody');
+    const content = edEl ? edEl.value : draft, title = $('#edTitle').value.trim();
     // [[条目名]] 自动补全：输入 [[ 时提示已有条目标题
     const ed = $('#edBody');
     let suggestBox = null;
@@ -297,7 +309,20 @@ function bind() {
       return;
     }
     const io = e.target.closest('.img-open');
-    if (io) { openViewer((it.assets || []).filter((a) => a.sha256), Number(io.dataset.i) || 0); return; }
+    if (io) { openViewer((it.assets || []).filter((a) => a.sha256 && a.kind !== 'diagram'), Number(io.dataset.i) || 0); return; }
+    // 正文内嵌图（裁切图/手动插图）点击放大
+    const inlineImg = e.target.closest('.md img');
+    if (inlineImg && inlineImg.src) {
+      const m = inlineImg.src.match(/\/api\/assets\/(\d+)\/file/);
+      if (m) {
+        const assets = (it.assets || []).filter((a) => a.sha256 && a.kind !== 'diagram');
+        const idx = assets.findIndex((a) => String(a.id) === m[1]);
+        if (idx >= 0) { openViewer(assets, idx); return; }
+        // asset 不在当前列表（可能inline未返回），单独打开这一张
+        openViewer([{ id: m[1] }], 0);
+        return;
+      }
+    }
     const rb = e.target.closest('[data-rollback]');
     if (rb) {
       await post(`/api/versions/${rb.dataset.rollback}/restore`);
@@ -307,6 +332,25 @@ function bind() {
     const v = e.target.closest('[data-ver]');
     if (v) await showDiff(v.dataset.ver);
   };
+}
+
+// 图解查看器：全屏对话框内嵌 sandboxed iframe 渲染 HTML 图解（禁脚本，安全隔离）
+function openDiagram(assetId, title = '') {
+  const ov = document.createElement('div');
+  ov.className = 'viewer diagram-viewer';
+  ov.innerHTML = `
+    <div class="dg-bar">
+      <span class="dg-title">${esc(title || '图解')}</span>
+      <span class="dg-spacer"></span>
+      <a class="btn sm ghost" href="/api/assets/${assetId}/file" target="_blank" rel="noopener">${icon('external-link', 'ico-sm')}新窗口打开</a>
+      <button type="button" class="v-x" aria-label="关闭">${icon('x')}</button>
+    </div>
+    <iframe class="dg-frame" src="/api/assets/${assetId}/file" title="图解"></iframe>`;
+  const close = () => { document.removeEventListener('keydown', onKey, true); ov.remove(); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  ov.querySelector('.v-x').onclick = close;
+  document.addEventListener('keydown', onKey, true);
+  document.body.append(ov);
 }
 
 // 图片查看器：点击放大，×/Esc/点击空白关闭，←→或点击左右按钮切换
@@ -405,10 +449,11 @@ function openMore(anchor) {
   menu.style.cssText = 'position:fixed;z-index:70;min-width:200px;padding:6px;background:var(--c-raised);border:.5px solid var(--c-line);border-radius:var(--r-l);box-shadow:0 1px 6px rgba(0,0,0,.12)';
   const r = anchor.getBoundingClientRect();
   menu.style.top = `${r.bottom + 6}px`; menu.style.right = `${innerWidth - r.right}px`;
+  const isComments = it.source_type === 'comments';
   const items = [
-    ['kind', '改类型…', 'tag'], ['collection', '加入集合…', 'folder'], ['addimg', '添加图片…', 'image'], ['reclean', '重新清洗…', 'sparkles'], ['reclassify', '重新生成建议标签', 'refresh-cw'],
+    ['kind', '改类型…', 'tag'], ['collection', '加入集合…', 'folder'], ['addimg', '添加图片…', 'image'], ['reclean', isComments ? '重新清洗评论…' : '重新清洗…', 'sparkles'], ['reclassify', isComments ? '重新总结评论' : '重新生成建议标签', 'refresh-cw'],
     ['exportPdf', '导出 PDF', 'download'], ['exportDoc', '导出 Word', 'file-text'],
-    ['archive', it.status === 'archived' ? '取消归档' : '归档', 'archive'], ['trash', '移到回收站', 'trash-2'],
+    ['smartfig', '智能插图…', 'image'], ['diagram', '生成图解…', 'sparkles'], ['archive', it.status === 'archived' ? '取消归档' : '归档', 'archive'], ['trash', '移到回收站', 'trash-2'],
   ];
   menu.innerHTML = items.map(([k, l, ic]) => `<button class="nav-item" role="menuitem" type="button" data-act="${k}">${icon(ic)}<span>${l}</span></button>`).join('');
   document.body.append(menu);
@@ -429,15 +474,48 @@ function openMore(anchor) {
       toast(it.status === 'archived' ? '已取消归档' : '已归档'); emit('refresh'); await showItem(it.id);
     } else if (act === 'reclassify') {
       await post(`/api/items/${it.id}/reclassify`);
-      toast('已排队，完成后可在「分类方案」里查看建议'); emit('refresh');
+      toast(isComments ? '已排队，正在总结评论…' : '已排队，完成后可在「分类方案」里查看建议'); emit('refresh');
     } else if (act === 'reclean') {
-      if (!(await confirmDialog('重新清洗', '用抓取时的原文和全部图片识别文字重新生成正文，去掉噪音后再让 AI 重新排版。当前正文会存为一个版本，可在「版本历史」回滚。', '重新清洗'))) return;
+      const message = isComments
+        ? '从清洗后的评论原文重新生成观点总结。当前总结会存为一个版本，可在「版本历史」回滚。'
+        : '用抓取时的原文和全部图片识别文字重新生成正文，去掉噪音后再让 AI 重新排版。当前正文会存为一个版本，可在「版本历史」回滚。';
+      if (!(await confirmDialog(isComments ? '重新清洗评论' : '重新清洗', message, '重新清洗'))) return;
       await post(`/api/items/${it.id}/reclean`);
-      toast('已重新清洗，AI 排版中…', { action: '撤销', onAction: async () => {
+      toast(isComments ? '已重新清洗，正在总结评论…' : '已重新清洗，AI 排版中…', { action: '撤销', onAction: async () => {
         const v = (await get(`/api/items/${it.id}/versions`)).find((x) => x.reason === 'reclean');
         if (v) { await post(`/api/versions/${v.id}/restore`); emit('refresh'); await showItem(it.id); }
       } });
       emit('refresh'); await showItem(it.id);
+    } else if (act === 'smartfig') {
+      const hasImgs = (it.assets || []).some((a) => a.sha256 && a.kind !== 'inline' && a.kind !== 'diagram');
+      if (!hasImgs) { toast('该条目没有可分析的配图', { error: true }); return; }
+      if (!(await confirmDialog('智能插图', '让视觉模型分析配图，把里面的图表、流程图、代码块等关键信息区域裁出来插入正文末尾的「关键图示」一节。当前正文会存为版本，可回滚。', '开始裁切'))) return;
+      toast('正在分析并裁切…');
+      try {
+        const r = await post(`/api/items/${it.id}/smart-figures`);
+        if (r.added?.length) {
+          toast(r.message || `已插入 ${r.added.filter(a=>!a.dup).length} 张图示`, { action: '撤销', onAction: async () => {
+            const v = (await get(`/api/items/${it.id}/versions`)).find((x) => x.reason === 'smart_figures');
+            if (v) { await post(`/api/versions/${v.id}/restore`); emit('refresh'); await showItem(it.id); }
+          } });
+          emit('refresh'); await showItem(it.id);
+        } else toast(r.message || '没有识别到可裁切的信息区域');
+      } catch (e) { toast(e.message || '裁切失败', { error: true }); }
+    } else if (act === 'diagram') {
+      if ((it.content || '').trim().length < 100) { toast('内容太短，没必要图解', { error: true }); return; }
+      const existing = (it.assets || []).find((a) => a.kind === 'diagram');
+      const msg = existing
+        ? '已有一版图解，重新生成会覆盖它。用 AI 把这篇笔记提炼成结构化的 HTML 图解（流程/分层/对比/要点），便于快速理解。'
+        : '用 AI 把这篇笔记提炼成结构化的 HTML 图解（流程/分层/对比/要点），色调统一、便于快速理解。';
+      if (!(await confirmDialog('生成图解', msg, existing ? '重新生成' : '开始生成'))) return;
+      toast('正在生成图解…（内容较长时需要十几秒）');
+      try {
+        const r = await post(`/api/items/${it.id}/diagram`);
+        if (r.assetId) {
+          toast('图解已生成', { action: '查看', onAction: () => openDiagram(r.assetId, it.title) });
+          emit('refresh'); await showItem(it.id);
+        } else toast(r.message || '生成失败', { error: true });
+      } catch (e) { toast(e.message || '生成图解失败', { error: true }); }
     } else if (act === 'exportPdf') {
       exportPdf(it);
     } else if (act === 'exportDoc') {

@@ -59,10 +59,10 @@ export const EXTRACT_SYSTEM = `你是一个内容整理助手，帮助用户把�
 {
   "kind": "prompt|skill|snippet|note|resource|unknown",
   "title": "不超过40字的中文标题",
-  "content": "去掉与本体无关的前后废话（作者寒暄、求点赞收藏、评论区、AI 的回答等）后的正文。**必须保留全部正文段落**——列表/步骤/分点内容一段都不能删，只删真正的噪声。保留原意，严禁改写 prompt 本身的内容。用 Markdown。",
+  "content": "整理后的正文，用 Markdown 排版。规则：(1) 删除与本体无关的噪声——作者寒暄、求点赞收藏、评论区引导、AI 的回答、图片里的版式碎片文字（海报标语、装饰字、水印、OCR 产生的零散单词）；(2) 保留下来的正文必须**全部保留、不得删减要点**，列表/步骤/分点一段都不能少；(3) 必须做结构化排版：用 ## 或 ### 给不同主题分节，把并列的条目/步骤/要点拆成列表，关键术语用 **加粗**，必要时用表格；(4) 严禁改写 prompt 本身的措辞和原意，只调整结构、换行和分节。禁止原样照抄整段不分节。",
   "summary": "一句话中文摘要，不超过60字",
-  "tags": ["最多 N_TAGS 个标签，优先从下方已有标签中选择，确实没有合适的才新建，嵌套标签用 斜杠 分隔如 写作/润色"],
-  "collection_hint": "建议归入的集合层级路径，用 斜杠 分层如 写作/提示词、AI/工程实践、求职/面试复盘；一级是大主题，二级是具体方向。下方给了已有集合树时优先复用其中的路径，不要造近义的新一级。可为空字符串",
+  "tags": ["最多 N_TAGS 个标签。要求具体，不要只打大类：单字/两字的大词（学习、设计、提示词、工具、编程、AI）只允许作为层级前缀（如 学习/方法论、设计/配色、提示词/绘画），不能单独作为标签；每条至少给一个能定位到具体主题或场景的标签。优先从下方已有标签中选择，确实没有合适的才新建，嵌套标签用 斜杠 分隔如 写作/润色。禁止用 待分类、图片、图片内容、内容、笔记 这类无信息词"],
+  "collection_hint": "建议归入的集合层级路径，用 斜杠 分层如 写作/提示词、AI/工程实践、求职/面试复盘。要求：(1) 尽量给到二级（父/子），一级是大主题、二级是具体方向，不要只给一个大类；(2) 下方给了已有集合树时优先复用其中的路径，不要造近义的新一级；(3) 这条内容确实不属于任何明确主题时留空字符串，不要为了凑数硬塞大筐",
   "variables": ["prompt 中出现的变量名列表，如 {{变量}}、[占位]、{变量}"],
   "target_models": ["适用模型，如 GPT-4o、Claude、Midjourney，可为空数组"],
   "removed_notes": "你删掉了哪些无关内容的简短说明",
@@ -77,6 +77,65 @@ export const EXTRACT_SYSTEM = `你是一个内容整理助手，帮助用户把�
   }
 }`;
 
+export const COMMENT_SUMMARY_SYSTEM = `你是评论区观点总结助手。只基于用户提供的评论文本归纳观点，不补充外部事实，不猜测评论者身份。
+删除用户名、时间、IP 属地、点赞数、回复数等互动信息，不在结果中复述这些元数据。
+不得虚构、编造或推断评论人数、点赞量、比例、百分比或统计结论；不要使用“大多数评论”“少数用户”等无法由输入可靠证明的分布描述。无法确认的信息放入待核实问题。
+
+严格按照 JSON 输出，不要输出任何其他内容：
+{
+  "overview": "一句话总览，不超过60字",
+  "consensus": ["核心共识或反复出现的相近观点，最多8条"],
+  "disagreements": ["不同观点、反对意见或争议，最多8条"],
+  "insights": ["有价值的经验、补充信息或可执行建议，最多8条"],
+  "questions": ["尚无答案、证据不足或需要核实的问题，最多8条"]
+}
+没有相应内容时输出空数组，不要为了填满栏目而编造。`;
+
+export function buildCommentSummaryMessages(comments) {
+  return [
+    { role: 'system', content: COMMENT_SUMMARY_SYSTEM },
+    { role: 'user', content: `待总结的已清洗评论：\n\`\`\`\n${comments}\n\`\`\`` },
+  ];
+}
+
+const COMMENT_SUMMARY_FIELDS = ['consensus', 'disagreements', 'insights', 'questions'];
+const UNSUPPORTED_COMMENT_STATS = /(?:(?:绝大|大)?多数|少数)(?:评论|用户|人|观点)|(?:评论|用户|人|观点|反馈)[^。！？\n]{0,20}\d+(?:\.\d+)?\s*%|\d+(?:\.\d+)?\s*%[^。！？\n]{0,20}(?:评论|用户|人|观点|反馈)|(?:评论|用户|观点)占比/u;
+
+export function applyCommentSummary(parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('AI 评论总结结构无效');
+  }
+  if (typeof parsed.overview !== 'string' || !parsed.overview.trim()) {
+    throw new Error('AI 评论总结缺少一句话总览');
+  }
+  for (const field of COMMENT_SUMMARY_FIELDS) {
+    if (!Array.isArray(parsed[field]) || parsed[field].some((value) => typeof value !== 'string')) {
+      throw new Error(`AI 评论总结字段 ${field} 无效`);
+    }
+  }
+
+  const overview = parsed.overview.trim();
+  const values = [overview, ...COMMENT_SUMMARY_FIELDS.flatMap((field) => parsed[field])];
+  if (values.some((value) => UNSUPPORTED_COMMENT_STATS.test(value))) {
+    throw new Error('AI 评论总结包含无依据的评论分布或比例统计');
+  }
+
+  const section = (title, values, emptyText) => {
+    const rows = values.map((value) => value.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 8);
+    return `## ${title}\n\n${rows.length ? rows.map((value) => `- ${value}`).join('\n') : `- ${emptyText}`}`;
+  };
+  const content = [
+    `## 一句话总览\n\n${overview}`,
+    section('核心共识', parsed.consensus, '暂无明确共识'),
+    section('主要分歧', parsed.disagreements, '暂无明确分歧'),
+    section('经验与建议', parsed.insights, '暂无可提炼的经验或建议'),
+    section('待核实问题', parsed.questions, '暂无待核实问题'),
+  ].join('\n\n');
+  const chars = Array.from(overview);
+  const summary = chars.length > 60 ? `${chars.slice(0, 59).join('')}…` : overview;
+  return { content, summary };
+}
+
 export function buildExtractMessages({ cleaned, relatedTags, maxTags = 5, customPrompt = '', collections = [] }) {
   const tagList = relatedTags.length
     ? relatedTags.map(t => `- ${t.name}${t.count ? `（用过 ${t.count} 次）` : ''}`).join('\n')
@@ -87,7 +146,7 @@ export function buildExtractMessages({ cleaned, relatedTags, maxTags = 5, custom
   const colTree = fullPaths.length ? fullPaths.join('、') : '（暂无）';
   const user = [
     customPrompt ? `用户附加指令：${customPrompt}\n` : '',
-    `已有标签（优先复用，不要造同义重复标签）：\n${tagList}\n`,
+    `已有标签（只在确实相关时才复用，不要因为是高频就乱贴；没有合适的就新建）：\n${tagList}\n`,
     `已有集合路径（collection_hint 优先从这里选，确实不合适才新建）：${colTree}\n`,
     `每条最多 ${maxTags} 个标签。\n`,
     `待整理文本：\n\`\`\`\n${cleaned}\n\`\`\``,
@@ -108,11 +167,12 @@ export class LlmClient {
     return !!(this.settings.get('llm_base_url') && this.settings.get('llm_api_key') && this.settings.get('llm_model'));
   }
 
-  async chat(messages, { temperature, json = true } = {}) {
+  async chat(messages, { temperature, json = true, timeoutMs } = {}) {
     const base = this.settings.get('llm_base_url').replace(/\/+$/, '');
     const key = this.settings.get('llm_api_key');
     const model = this.settings.get('llm_model');
-    const timeout = parseInt(this.settings.get('llm_timeout_ms')) || 30000;
+    // timeoutMs 允许单次调用覆盖（图解等大输出需要更长超时），缺省用全局配置
+    const timeout = timeoutMs ?? (parseInt(this.settings.get('llm_timeout_ms')) || 30000);
     const temp = temperature ?? parseFloat(this.settings.get('llm_temperature') || '0.2');
 
     const body = { model, messages, temperature: temp, stream: false };
@@ -160,6 +220,16 @@ export class LlmClient {
     return { parsed, truncated: cleaned.length > 12000 };
   }
 
+  async summarizeComments(comments) {
+    const source = String(comments || '').trim();
+    if (!source) throw new Error('没有可总结的评论');
+    const input = source.length > 30000 ? `${source.slice(0, 30000)}\n\n[...评论过长，已截断]` : source;
+    const { content } = await this.chat(buildCommentSummaryMessages(input), { json: true });
+    const parsed = tolerantJsonParse(content);
+    if (!parsed) throw new Error('LLM 返回无法解析为评论总结 JSON');
+    return { parsed, truncated: source.length > 30000 };
+  }
+
   async test() {
     const t0 = Date.now();
     const { content } = await this.chat([{ role: 'user', content: '回复"ok"两个字母即可' }], { json: false });
@@ -167,8 +237,48 @@ export class LlmClient {
   }
 }
 
+// 内容特征兜底分类：AI 判定为 unknown 时用规则猜一个，总比"未分类"强。
+// 顺序有讲究：先认 skill 的结构标记，再认 prompt 的口吻，最后按篇幅分 note/snippet。
+export function guessKind(text) {
+  const s = String(text || '').trim();
+  if (!s) return 'unknown';
+  const plain = s.replace(/\s+/g, '');
+  if (!plain) return 'unknown';
+
+  // skill：带 frontmatter 或 SKILL.md 典型结构
+  if (/^---\n[\s\S]{0,400}?\n---/.test(s) && /name:|description:/.test(s.slice(0, 500))) return 'skill';
+  if (/^#\s*\S+/.test(s) && /(使用说明|何时使用|how to use|when to use)/i.test(s.slice(0, 600))) return 'skill';
+
+  // resource：外链多，或"清单/合集/推荐"且带链接（优先于 prompt 判断，
+  // 否则清单里的 [名称](url) 会被误认为 prompt 的占位变量）
+  const links = (s.match(/https?:\/\/[^\s)>\]]+/g) || []).length;
+  if (links >= 2) return 'resource';
+  if (links >= 1 && /(清单|合集|盘点|推荐|资源|工具|网站|library|awesome)/i.test(s)) return 'resource';
+
+  // prompt：强信号（角色设定口吻）单独成立；弱信号（约束词/占位符）需两个以上
+  const strong = [/你(是|将|需要)/, /请你/, /扮演|作为一[名个位]/, /act as|you are a/i];
+  const weak = [/\{\{[^}]+\}\}/, /(?<!\])[\[［][^\]]{2,20}[\]］](?!\()/, /生成一张|绘制|创作一/, /不要|禁止|必须|务必/];
+  if (strong.some((re) => re.test(s)) && plain.length >= 10) return 'prompt';
+  if (weak.filter((re) => re.test(s)).length >= 2) return 'prompt';
+
+  // 短代码片段：代码块占比高或篇幅很短且含代码特征
+  if (/```[\s\S]*?```/.test(s) && s.replace(/```[\s\S]*?```/g, '').replace(/\s+/g, '').length < 200) return 'snippet';
+  if (plain.length < 200 && /[{};=()<>]/.test(s) && /(function|const|let|var|def |class |import |export )/.test(s)) return 'snippet';
+
+  // 测试占位文本（带超长数字 ID 的测试串）不算真实内容
+  if (/(测试|test|占位|dummy|示例文本)/i.test(s) && /\d{8,}/.test(s)) return 'unknown';
+
+  // 其余按笔记处理：有实际语义就归类，别停在未分类
+  const cjk = (plain.match(/[\u4e00-\u9fa5]/g) || []).length;
+  const words = (s.match(/[A-Za-z]{3,}/g) || []).length;
+  if (plain.length >= 12 && (cjk >= 6 || words >= 2)) return 'note';
+  return 'unknown';
+}
+
 // 应用 LLM 结果到条目：带防幻觉校验
-export function applyExtraction(parsed, cleaned, { overlapThreshold = 0.5 } = {}) {
+// overlapThreshold 0.35：排版必然插入 ## / - / ** 等标记，会打断 4-gram 连续匹配，
+// 阈值过高会把正常的结构化排版误判成"幻觉改写"。0.35 仍足以拦住整段编造的内容。
+export function applyExtraction(parsed, cleaned, { overlapThreshold = 0.35 } = {}) {
   const out = {
     kind: 'unknown', title: '', content: cleaned, summary: '',
     tags: [], collection_hint: '', variables: [], target_models: [],
@@ -177,6 +287,8 @@ export function applyExtraction(parsed, cleaned, { overlapThreshold = 0.5 } = {}
   if (!parsed || typeof parsed !== 'object') return out;
   const kinds = new Set(['prompt', 'skill', 'snippet', 'note', 'resource', 'unknown']);
   out.kind = kinds.has(parsed.kind) ? parsed.kind : 'unknown';
+  // 兜底：AI 给不出类别时按内容特征推断，避免大量条目停在"未分类"
+  if (out.kind === 'unknown') out.kind = guessKind(cleaned);
   const resource = parsed.resource && typeof parsed.resource === 'object' ? parsed.resource : {};
   const sanitize = (entry) => {
     const name = String(entry?.name || '').trim().slice(0, 120);
@@ -218,12 +330,22 @@ export function applyExtraction(parsed, cleaned, { overlapThreshold = 0.5 } = {}
 
   const llmContent = typeof parsed.content === 'string' ? parsed.content : '';
   const ratio = overlapRatio(llmContent, cleaned);
-  const coverage = coverageRatio(llmContent, cleaned);
-  // 双向校验：AI 输出要和原文重叠（防幻觉）+ 覆盖原文 ≥40%（防 AI 只输出一小段截断正文）
-  if (llmContent && ratio >= overlapThreshold && coverage >= 0.4) {
+  // 覆盖率只校验「主正文」：OCR 追加的图片文字多是版式碎片（海报标题、装饰字），
+  // AI 把它们删掉是正确行为。若拿全文算覆盖率，这类条目永远不达标、排版永远被拒。
+  const OCR_MARK = '图片内容';
+  const markIdx = cleaned.indexOf(OCR_MARK);
+  const mainBody = markIdx > 0 ? cleaned.slice(0, markIdx).trim() : cleaned;
+  const coverage = coverageRatio(llmContent, mainBody || cleaned);
+  // 短正文（<200 字）里噪声占比天然更高，删完寒暄可能只剩一小半，
+  // 按固定 40% 会把正确的排版判成"截断"。短文本放宽；极短正文（<80 字）
+  // 本身没有可截断的内容，覆盖率不再作为拒绝依据，只靠重叠率防幻觉。
+  const bodyLen = (mainBody || cleaned).replace(/\s+/g, '').length;
+  const minCoverage = bodyLen < 80 ? 0 : bodyLen < 200 ? 0.2 : 0.4;
+  // 双向校验：AI 输出要和原文重叠（防幻觉）+ 覆盖主正文（防 AI 只输出一小段截断正文）
+  if (llmContent && ratio >= overlapThreshold && coverage >= minCoverage) {
     out.content = llmContent;
   } else if (llmContent) {
-    out.aiNotes = `AI 精简未采纳（重叠率 ${(ratio * 100).toFixed(0)}%，覆盖率 ${(coverage * 100).toFixed(0)}%）`;
+    out.aiNotes = `AI 精简未采纳（重叠率 ${(ratio * 100).toFixed(0)}%，覆盖率 ${(coverage * 100).toFixed(0)}%，要求 ≥${(minCoverage * 100).toFixed(0)}%）`;
   }
   return out;
 }

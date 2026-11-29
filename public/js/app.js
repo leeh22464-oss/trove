@@ -239,9 +239,23 @@ async function select(id) {
   await showItem(id);
 }
 
+async function renderRecent() {
+  const box = $('#capRecent');
+  if (!box) return;
+  try {
+    const r = await get('/api/items?limit=3&status=all&sort=-id');
+    const items = r.rows || [];
+    if (!items.length) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = `<span class="cap-recent-label">最近:</span>` + items.map((it) => `<button type="button" class="cap-recent-item" data-id="${it.id}">${esc(it.title || '(无标题)')}</button>`).join('');
+    box.onclick = (e) => { const b = e.target.closest('.cap-recent-item'); if (b) select(+b.dataset.id); };
+  } catch { }
+}
+
 async function refresh() {
   await Promise.all([refreshNav(), state.view.type === 'plan' ? null : loadList()]);
   markSelected();
+  renderRecent();
 }
 
 on('go', go);
@@ -473,4 +487,7 @@ renderEmpty();
   window.__catchSelectionClips = [];
   pendingSelectionClips.length = 0;
   if (new URLSearchParams(location.search).has('captureClips') && pending.length) openSelectionClips(pending);
+  // URL 参数 ?item=id：扩展抓取后跳转到指定条目（评论区总结等）
+  const openId = Number(new URLSearchParams(location.search).get('item'));
+  if (openId) { try { await go({ type: 'all' }); await select(openId); } catch { /* 条目可能已删除 */ } }
 })();

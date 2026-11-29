@@ -33,10 +33,37 @@ function renderStart(inboxTotal) {
   host().innerHTML = shell(`<div class="empty" style="margin-top:48px">
     <h3>让 AI 给收件箱出一份分类方案</h3>
     <p>生成时<strong>不会修改任何数据</strong>。你可以逐条改标签、改集合、排除不想动的条目，确认后一次应用，应用后还能整体撤销。</p>
-    <p>当前收件箱有 <strong>${inboxTotal}</strong> 条，一次最多处理 50 条。${state.settings.llm_api_key_set === '1' ? '' : '<br>还没配置 LLM，将使用关键词启发式生成建议，质量一般，可在「设置」里填写。'}</p>
-    <button class="btn primary big" type="button" id="plGen" ${inboxTotal ? '' : 'disabled'}>${icon('wand-sparkles')}生成方案</button></div>`, '');
+    <p>当前收件箱有 <strong>${inboxTotal}</strong> 条，一次最多处理 ${50} 条，超过时可分批生成。${state.settings.llm_api_key_set === '1' ? '' : '<br>还没配置 LLM，将使用关键词启发式生成建议，质量一般，可在「设置」里填写。'}</p>
+    <div class="plan-start-actions">
+      <button class="btn primary big" type="button" id="plGen" ${inboxTotal ? '' : 'disabled'}>${icon('wand-sparkles')}生成方案</button>
+      <button class="btn" type="button" id="plQuickTag">${icon('tag')}一键打上已有建议标签</button>
+      <button class="btn" type="button" id="plReTag">${icon('wand-sparkles')}重新生成并打标签</button>
+    </div>
+    <p class="sub-note" style="margin-top:10px">「一键打标签」直接把 AI 抓取时已生成的建议标签写入，跳过方案确认；「重新生成」会重跑 AI 覆盖旧建议，适合洗掉以前的泛标签。两者都会归入建议集合。</p></div>`, '');
   bindShell();
   $('#plGen').onclick = () => generate({ scope: 'inbox' });
+  const qt = $('#plQuickTag');
+  if (qt) qt.onclick = async () => {
+    if (!(await confirmDialog('一键打标签', '把收件箱里还没有标签的条目，按 AI 已有的建议标签直接写入，并归入建议集合。可逐条在详情页调整。', '开始'))) return;
+    qt.disabled = true; qt.textContent = '处理中…';
+    try {
+      const r = await post('/api/classify/apply-suggested', { onlyUntagged: true });
+      toast(r.count ? `已给 ${r.count} 条打上标签` : '没有可补打标签的条目');
+      emit('refresh');
+      renderStart(Math.max(0, inboxTotal - r.count));
+    } catch (e) { toast(e.message, { error: true }); qt.disabled = false; qt.textContent = '一键打上已有建议标签'; }
+  };
+  const rt = $('#plReTag');
+  if (rt) rt.onclick = async () => {
+    if (!(await confirmDialog('重新生成并打标签', '对收件箱所有条目重跑 AI，用最新的分类规则覆盖旧建议并写入标签与集合。比「一键打标签」慢，但能洗掉旧的泛标签（学习/提示词 这类大词）。', '开始'))) return;
+    rt.disabled = true; rt.textContent = 'AI 处理中…';
+    try {
+      const r = await post('/api/classify/apply-suggested', { onlyUntagged: false, regenerate: true });
+      toast(r.count ? `已重新分类并打标签 ${r.count} 条` : '没有可处理的条目');
+      emit('refresh');
+      renderStart(Math.max(0, inboxTotal - r.count));
+    } catch (e) { toast(e.message, { error: true }); rt.disabled = false; rt.textContent = '重新生成并打标签'; }
+  };
 }
 
 async function generate(body) {
@@ -73,7 +100,7 @@ export function renderPlan() {
   const merges = p.plan.merges.map((m, i) => `<div class="merge-row">${icon('merge')}<span class="grow">合并标签：<strong>#${esc(m.from)}</strong> 合并进 <strong>#${esc(m.to)}</strong></span><button class="btn sm" type="button" data-nomerge="${i}">忽略</button></div>`).join('');
 
   host().innerHTML = shell(`
-    ${p.plan.truncated ? `<div class="merge-row" style="margin-bottom:12px">${icon('info')}<span class="grow">收件箱超过 50 条，本方案只含前 50 条，应用后再生成下一批。</span></div>` : ''}
+    ${p.plan.truncated ? `<div class="merge-row" style="margin-bottom:12px">${icon('info')}<span class="grow">收件箱超过一次上限（${p.plan.items.length} 条），本方案只含其中一批。应用后可继续生成下一批。</span><button class="btn sm" type="button" id="plNextBatch">生成下一批</button></div>` : ''}
     ${merges ? `<div style="margin-bottom:16px"><div class="sec-title" style="margin-top:0">合并建议</div>${merges}</div>` : ''}
     <datalist id="colList">${state.collections.map((c) => `<option value="${esc(c.name)}">`).join('')}</datalist>
     ${items || '<div class="empty"><h3>收件箱没有可分类的条目</h3></div>'}`,
@@ -111,6 +138,9 @@ function bindShell() {
   on('#plClose', () => emit('go', { type: 'inbox' }));
   on('#plBack', () => emit('go', { type: 'inbox' }));
   on('#plRegen', async () => { if (await confirmDialog('重新生成', '当前的修改会丢失，重新向 AI 要一份方案。', '重新生成')) generate({ scope: 'inbox' }); });
+  on('#plNextBatch', async () => {
+    if (await confirmDialog('生成下一批', '当前方案未应用的修改会丢失。建议先应用本批，再生成下一批。仍要继续吗？', '继续生成')) generate({ scope: 'inbox' });
+  });
   on('#plDiscard', async () => { await post(`/api/classify/plans/${plan.id}/discard`); toast('已丢弃方案'); emit('go', { type: 'inbox' }); });
 }
 

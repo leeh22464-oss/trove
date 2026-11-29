@@ -1,6 +1,6 @@
-// 后台任务队列：clean / classify / ocr。失败指数退避，最多 5 次。
+// 后台任务队列：clean / classify / summarize-comments / ocr。失败指数退避，最多 5 次。
 // LLM / OCR 可注入，单个 job 异常不会挂死 runner。
-import { LlmClient, applyExtraction } from './llm.js';
+import { LlmClient, applyCommentSummary, applyExtraction } from './llm.js';
 import { createOcrChain } from './ocr/index.js';
 import { prepareImage, mergeSliceTexts, getMeta } from './ocr/preprocess.js';
 import { TagService, heuristicTags } from './tags.js';
@@ -60,6 +60,7 @@ export class JobRunner {
     this.db.prepare("UPDATE jobs SET state='running', attempts=attempts+1, updated_at=datetime('now') WHERE id=?").run(job.id);
     try {
       if (job.type === 'classify' || job.type === 'clean') await this.doClassify(job);
+      else if (job.type === 'summarize-comments') await this.doSummarizeComments(job);
       else if (job.type === 'ocr') await this.doOcr(job);
       else throw new Error(`未知 job 类型 ${job.type}`);
       this.db.prepare("UPDATE jobs SET state='done', updated_at=datetime('now') WHERE id=?").run(job.id);
@@ -73,6 +74,25 @@ export class JobRunner {
       if (job.item_id) this.setProcessing(job.item_id);
       this.emit('jobs', { id: job.id, type: job.type });
     }
+  }
+
+  async doSummarizeComments(job) {
+    const item = this.db.prepare('SELECT * FROM items WHERE id=?').get(job.item_id);
+    if (!item || item.status === 'trash' || item.source_type !== 'comments') return;
+    const comments = String(item.raw || item.content || '').trim();
+    if (!comments || !this.llm.available()) return;
+
+    const { parsed, truncated } = await this.llm.summarizeComments(comments);
+    const result = applyCommentSummary(parsed);
+    this.store.snapshot(item.id, 'comment_summary');
+    const notes = JSON.parse(item.ai_notes || '{}');
+    if (truncated) notes.comment_summary_truncated = true;
+    else delete notes.comment_summary_truncated;
+    this.db.prepare(`UPDATE items SET content=?, summary=?, ai_notes=?, updated_at=datetime('now') WHERE id=?`)
+      .run(result.content, result.summary, JSON.stringify(notes), item.id);
+    this.store.ftsUpdate(item.id);
+    this.store.touch(item.id);
+    this.emit('item', { id: item.id });
   }
 
   // classify：LLM 抽取（配置了才用），否则启发式兜底

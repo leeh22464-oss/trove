@@ -35,6 +35,26 @@ export function parseWikilinks(text) {
   return [...String(text || '').matchAll(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g)].map(m => m[1].trim());
 }
 
+export function cleanCommentCaptureText(raw) {
+  const removed = [];
+  const heading = /^(?:(?:全部|最新|热门|最热)\s*)?(?:评论区?|回复|讨论|留言)(?:\s*[（(]?\s*\d+\s*(?:条|个)?\s*[）)]?)?\s*$/u;
+  const lines = String(raw || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[​‌‍﻿⁠⁡⁢⁣⁤]/g, '')
+    .replace(/[       　]/g, ' ')
+    .split('\n');
+  while (lines.length && !lines[0].trim()) lines.shift();
+  if (lines.length && heading.test(lines[0].trim())) {
+    removed.push({ text: lines.shift().trim(), reason: 'comment_heading' });
+  }
+  const cleaned = lines
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return { cleaned, removed, hashtagCandidates: [] };
+}
+
 export class Capture {
   constructor(store, { fetchImpl = fetch } = {}) {
     this.store = store;
@@ -44,20 +64,22 @@ export class Capture {
   }
 
   // 主入口：{text, url, title, source, selection, html, images:[{buffer,mime}|dataURL], splitImages:bool}
-  async capture({ text = '', url = '', title = '', source = '', selection = '', html = '', images = [], kindHint = '', sourceType = '', splitImages = false } = {}) {
+  async capture({ text = '', rawText = '', url = '', title = '', source = '', selection = '', html = '', images = [], kindHint = '', sourceType = '', splitImages = false } = {}) {
     // 多张图且要求分开 → 每张图独立成一条 item
     if (splitImages && images.length > 1) {
       const items = [];
       for (const img of images) {
-        const r = await this.capture({ text, url, title, source, selection, html, images: [img], kindHint, sourceType, splitImages: false });
+        const r = await this.capture({ text, rawText, url, title, source, selection, html, images: [img], kindHint, sourceType, splitImages: false });
         if (r.items?.length) items.push(...r.items);
       }
       return { duplicate: { exact: [], near: [] }, items };
     }
-    const raw = [selection, text].filter(Boolean).join('\n\n');
+    const bodyInput = [selection, text].filter(Boolean).join('\n\n');
+    const isCommentCapture = sourceType === 'comments' || source === 'extension-comments';
+    let raw = rawText || bodyInput;
     const result = { duplicate: null, items: [] };
 
-    let bodyText = raw;
+    let bodyText = bodyInput || rawText;
     let pageMeta = {};
     let fetchFailed = false;
     if (url && !bodyText) {
@@ -76,27 +98,35 @@ export class Capture {
     }
 
     if (fetchFailed && !bodyText) bodyText = `${title ? `【${title}】\n` : ''}${url}\n\n_抓取失败：未能获取网页正文（可能需要 JS 渲染、登录或被反爬）。_`;
-    const { cleaned, removed, hashtagCandidates } = cleanText(bodyText || (title ? `【${title}】\n${url}` : ''));
+    const inputForCleaning = bodyText || (title ? `【${title}】\n${url}` : '');
+    const { cleaned, removed, hashtagCandidates } = isCommentCapture
+      ? cleanCommentCaptureText(inputForCleaning)
+      : cleanText(inputForCleaning);
+    if (isCommentCapture) raw = cleaned;
     // 纯图片条目没有文本，空字符串的 hash 会让所有图片误判为重复；只有有文本时才算 hash
     const textForHash = (cleaned || bodyText || '').trim();
     const hash = textForHash ? contentHash(textForHash) : '';
     const sim = textForHash ? simhash(textForHash) : '';
 
-    // 同一网页的不同选区是独立内容，选区只按文本 hash 去重，不按来源 URL 去重
-    const isSelection = source === 'extension-selection' || sourceType === 'selection';
-    const dup = findDuplicates(this.db, { contentHash: hash, simhash: sim, url: isSelection ? '' : url, excludeId: 0 });
+    // 选区和评论区独立于其来源页面；评论精确去重只比较其他评论条目。
+    const isIndependentCapture = source === 'extension-selection' || sourceType === 'selection' || isCommentCapture;
+    const duplicateSourceType = isCommentCapture ? 'comments' : '';
+    const dup = findDuplicates(this.db, {
+      contentHash: hash, simhash: sim, url: isIndependentCapture ? '' : url, excludeId: 0,
+      sourceType: duplicateSourceType,
+    });
     if (dup.exact.length) {
       return { duplicate: { exact: dup.exact, near: dup.near }, items: [] };
     }
 
     const now = new Date().toISOString();
     const platform = platformOf(url);
-    const st = sourceType || (source === 'extension-selection' ? 'selection' : images.length ? 'image' : url ? 'web' : 'manual');
+    const st = sourceType || (source === 'extension-comments' ? 'comments' : source === 'extension-selection' ? 'selection' : images.length ? 'image' : url ? 'web' : 'manual');
     const r = this.db.prepare(`INSERT INTO items(kind,title,content,raw,summary,source_type,source_url,source_platform,lang,status,props_json,content_hash,simhash,created_at,updated_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(kindHint || 'unknown',
         (title || pageMeta.title || '').slice(0, 200) || firstLine(cleaned) || (images.length ? '截图' : '(未命名)'),
-        cleaned, bodyText, '', st, url, platform,
+        cleaned, raw, '', st, url, platform,
         detectLang(cleaned), 'inbox', '{}', hash, sim, now, now);
     const itemId = r.lastInsertRowid;
 
@@ -122,7 +152,7 @@ export class Capture {
 
     // 规则清洗记录；标签只作为建议保存，经分类方案确认后才落库
     const notes = { removed, hashtagCandidates };
-    if (this.store.settings.get('auto_classify') !== '0' && !this.store.settings.get('llm_api_key')) {
+    if (!isCommentCapture && this.store.settings.get('auto_classify') !== '0' && !this.store.settings.get('llm_api_key')) {
       notes.suggested_tags = heuristicTags(cleaned, hashtagCandidates);
     }
     if (removed.length || hashtagCandidates.length || notes.suggested_tags) {
@@ -131,8 +161,11 @@ export class Capture {
 
     // 入队异步任务
     const jobs = [];
-    if (this.store.settings.get('auto_clean') !== '0' || this.store.settings.get('auto_classify') !== '0') {
-      jobs.push(['classify', itemId]);
+    const autoProcess = isCommentCapture
+      ? this.store.settings.get('auto_classify') !== '0'
+      : this.store.settings.get('auto_clean') !== '0' || this.store.settings.get('auto_classify') !== '0';
+    if (autoProcess) {
+      jobs.push([isCommentCapture ? 'summarize-comments' : 'classify', itemId]);
     }
     if (assetIds.length && this.store.settings.get('auto_ocr') !== '0') {
       jobs.push(['ocr', itemId]);

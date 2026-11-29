@@ -8,6 +8,11 @@ export class PlanError extends Error {
   constructor(message, statusCode = 400) { super(message); this.statusCode = statusCode; }
 }
 
+// 无信息标签黑名单：这些词当标签用等于没打，直接过滤
+const JUNK_TAGS = new Set(['待分类', '图片', '图片内容', '内容', '笔记', '文本', '资料', '其他', '未分类', '新建标签', '资源', '清单', '资源清单', '技能清单']);
+// 只能作前缀、不能单独成标签的主题大类（kind 已表达的不再重复：提示词→prompt、笔记→note）
+const BROAD_ONLY = new Set(['学习', '设计', 'ai', '生活', '工作', '提示词', '笔记', '学习资源', '技能', '方法', '经验']);
+
 export class PlanService {
   constructor(store, { llm = null } = {}) {
     this.store = store;
@@ -134,11 +139,13 @@ export class PlanService {
     // 仅顶级：主题别名映射（面试技巧→求职、前端开发→工具）
     if (parentId == null) {
       const ALIAS = [
-        [/面试|求职|简历|找工作|校招|秋招|offer/i, '求职'],
-        [/提示词|prompt|咒语|大模型|llm|agent|vibe|人工智能|ai/i, 'AI'],
-        [/工具|网站|app|软件|插件|组件库|平台|前端|后端|开发|编程|代码/i, '工具'],
-        [/设计|ui|视觉|情绪板|排版|审美|图标|配色/i, '设计'],
-        [/学习|教程|课程|成长|笔记|方法/i, '学习成长'],
+        [/面试|求职|简历|找工作|校招|秋招|offer|实习|应届/i, '求职'],
+        [/提示词|prompt|咒语|大模型|llm|agent|vibe|人工智能|ai|模型|强化学习|深度学习/i, 'AI'],
+        [/工具|网站|app|软件|插件|组件库|平台|前端|后端|开发|编程|代码|办公|文件|效率/i, '工具'],
+        [/设计|ui|视觉|情绪板|排版|审美|图标|配色|海报|风格|插画/i, '设计'],
+        [/职场|工作|留痕|办公|沟通|汇报|同事|领导|体制/i, '职场'],
+        [/生活|租房|住宿|省钱|吃|食谱|菜|健身|健康|旅行|收纳/i, '生活'],
+        [/学习|教程|课程|成长|笔记|方法|习惯|专注|记忆|自律|读书|教材|电子书|论文|研究/i, '学习成长'],
       ];
       for (const [re, key] of ALIAS) {
         if (re.test(n)) {
@@ -155,7 +162,11 @@ export class PlanService {
     for (const t of list || []) {
       const resolved = this.tags.resolve(t);
       const name = resolved ? resolved.name : normalizeTag(t);
-      if (name && !out.includes(name)) out.push(name);
+      if (!name || out.includes(name)) continue;
+      if (JUNK_TAGS.has(name)) continue;
+      // 裸大词（无 / 层级）过滤掉——必须落到具体方向才算有效标签
+      if (!name.includes('/') && BROAD_ONLY.has(name)) continue;
+      out.push(name);
     }
     return out;
   }

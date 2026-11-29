@@ -59,6 +59,244 @@ test('capture：相同 URL 规范化去重', async () => {
   await app.close();
 });
 
+test('capture：评论区可与同一页面正文分开入库', async () => {
+  const { app } = await makeApp();
+  const url = 'https://example.com/post/1';
+  await app.inject({ method: 'POST', url: '/api/capture', payload: { text: '这是页面正文内容', url, title: '帖子标题', source: 'extension-page' } });
+
+  const r = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text: '评论区（1 条）\n\n[1] 这条评论有参考价值', url, title: '评论区 · 帖子标题',
+    source: 'extension-comments', source_type: 'comments',
+  } });
+
+  assert.equal(r.statusCode, 200);
+  assert.equal(r.json().count, 1);
+  assert.equal(r.json().items[0].source_type, 'comments');
+  assert.equal(r.json().items[0].title, '评论区 · 帖子标题');
+
+  const another = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text: '评论区（1 条）\n\n[1] 这是另一条有价值的评论', url, title: '评论区 · 帖子标题',
+    source: 'extension-comments', source_type: 'comments',
+  } });
+  assert.equal(another.json().count, 1);
+
+  const repeated = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text: '评论区（1 条）\n\n[1] 这是另一条有价值的评论', url, title: '评论区 · 帖子标题',
+    source: 'extension-comments', source_type: 'comments',
+  } });
+  assert.equal(repeated.json().count, 0);
+  assert.ok(repeated.json().duplicate.exact.some(item => item.via === 'hash'));
+  await app.close();
+});
+
+test('capture：评论文字与已存正文完全相同仍单独入库', async () => {
+  const { app } = await makeApp();
+  const url = 'https://example.com/post/same-text';
+  const text = '正文和评论出现同一句话，仍然要分开保存。';
+  await app.inject({ method: 'POST', url: '/api/capture', payload: { text, url, title: '帖子正文', source: 'extension-page' } });
+
+  const comment = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text, url, title: '评论区 · 帖子正文', source: 'extension-comments', source_type: 'comments',
+  } });
+
+  assert.equal(comment.json().count, 1);
+  assert.equal(comment.json().items[0].source_type, 'comments');
+  const repeated = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text, url, title: '评论区 · 帖子正文', source: 'extension-comments', source_type: 'comments',
+  } });
+  assert.equal(repeated.json().count, 0);
+  assert.ok(repeated.json().duplicate.exact.length > 0);
+  await app.close();
+});
+
+test('capture：评论正文和原文都只保存清洗后的有效内容', async () => {
+  const { app } = await makeApp();
+  const r = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text: '[1] 求链接？\n\n[2] 这个工具确实省了很多时间。',
+    raw_text: '[1] 小安：哈哈哈\n\n[2] 阿青：求链接？\n\n[3] 只看表情 👍👍\n\n[4] 这个工具确实省了很多时间。',
+    url: 'https://example.com/post/comments-clean', title: '评论区 · 帖子',
+    source: 'extension-comments', source_type: 'comments',
+  } });
+
+  const item = r.json().items[0];
+  assert.equal(r.json().count, 1);
+  assert.match(item.content, /求链接/);
+  assert.doesNotMatch(item.content, /哈哈哈|👍/);
+  assert.equal(item.raw, item.content);
+  assert.doesNotMatch(item.raw, /小安|阿青|哈哈哈|👍/);
+  await app.close();
+});
+
+test('capture：评论使用专属清洗并只排队评论总结', async () => {
+  const { app, db } = await makeApp();
+  const r = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text: '评论区（2 条）\n\n[1] 这个方法能减少重复劳动。\n\n[2] 免费版的额度是否够用？',
+    raw_text: '[1] 用户甲：这个方法能减少重复劳动。 11-23 上海 点赞 12\n\n[2] 用户乙：免费版的额度是否够用？',
+    url: 'https://www.bilibili.com/video/BV1test', title: '评论区 · 示例视频',
+    source: 'extension-comments', source_type: 'comments',
+  } });
+
+  const item = r.json().items[0];
+  assert.equal(r.json().count, 1);
+  assert.match(item.content, /减少重复劳动/);
+  assert.match(item.content, /免费版的额度/);
+  assert.doesNotMatch(item.content, /^评论区/u);
+  assert.equal(item.raw, item.content);
+  assert.deepEqual(db.prepare('SELECT type FROM jobs WHERE item_id=? ORDER BY id').all(item.id).map((job) => job.type), ['summarize-comments']);
+  assert.equal(item.processing, 'summarize-comments');
+  await app.close();
+});
+
+test('capture：关闭自动 AI 整理后评论只保存不请求总结', async () => {
+  const { app, store, db } = await makeApp();
+  store.settings.set('auto_clean', '1');
+  store.settings.set('auto_classify', '0');
+  const response = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text: '[1] 这条评论仍应保存，但不应自动调用 AI。',
+    source: 'extension-comments', source_type: 'comments',
+  } });
+  const item = response.json().items[0];
+
+  assert.equal(response.json().count, 1);
+  assert.equal(item.processing, '');
+  assert.equal(db.prepare('SELECT COUNT(*) count FROM jobs WHERE item_id=?').get(item.id).count, 0);
+  await app.close();
+});
+
+test('评论总结：结构化观点写入正文并保留清洗后评论原文', async () => {
+  let summaryInput = '';
+  const fakeLlm = {
+    available: () => true,
+    async summarizeComments(input) {
+      summaryInput = input;
+      return { parsed: {
+        overview: '评论集中讨论效率提升与免费额度。',
+        consensus: ['自动化确实能减少重复劳动。'],
+        disagreements: ['免费额度是否足够尚无一致结论。'],
+        insights: ['先用免费版验证高频工作流，再决定是否升级。'],
+        questions: ['免费版每天可处理多少次？'],
+      }, truncated: false };
+    },
+    async extract() { throw new Error('评论不应调用通用抽取'); },
+  };
+  const { app, db } = await makeApp({ llm: fakeLlm });
+  const captured = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text: '[1] 自动化后少做了很多重复操作。\n\n[2] 免费版每天到底能用多少次？',
+    url: 'https://www.bilibili.com/video/BV1summary', title: '评论区 · 效率工具',
+    source: 'extension-comments', source_type: 'comments',
+  } });
+  const original = captured.json().items[0];
+
+  await app.runner.runPending();
+  const item = (await app.inject({ method: 'GET', url: `/api/items/${original.id}` })).json();
+
+  assert.equal(summaryInput, original.raw);
+  assert.equal(item.raw, original.raw);
+  assert.equal(item.summary, '评论集中讨论效率提升与免费额度。');
+  assert.match(item.content, /## 核心共识[\s\S]*减少重复劳动/u);
+  assert.match(item.content, /## 主要分歧[\s\S]*免费额度/u);
+  assert.match(item.content, /## 经验与建议[\s\S]*验证高频工作流/u);
+  assert.match(item.content, /## 待核实问题[\s\S]*每天可处理多少次/u);
+  assert.equal(item.source_type, 'comments');
+  assert.equal(item.source_url, 'https://www.bilibili.com/video/BV1summary');
+  assert.equal(item.processing, '');
+  assert.equal(db.prepare('SELECT state FROM jobs WHERE item_id=?').get(item.id).state, 'done');
+  await app.close();
+});
+
+test('评论总结：未配置 AI 时保留评论且任务正常结束', async () => {
+  const fakeLlm = {
+    available: () => false,
+    async summarizeComments() { throw new Error('未配置时不应调用 AI'); },
+    async extract() { throw new Error('评论不应调用通用抽取'); },
+  };
+  const { app, db } = await makeApp({ llm: fakeLlm });
+  const captured = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text: '[1] 这个观点需要保留，稍后再总结。',
+    source: 'extension-comments', source_type: 'comments',
+  } });
+  const before = captured.json().items[0];
+
+  await app.runner.runPending();
+  const after = (await app.inject({ method: 'GET', url: `/api/items/${before.id}` })).json();
+
+  assert.equal(after.content, before.content);
+  assert.equal(after.raw, before.raw);
+  assert.equal(after.summary, '');
+  assert.equal(after.processing, '');
+  const job = db.prepare('SELECT type,state FROM jobs WHERE item_id=?').get(before.id);
+  assert.equal(job.type, 'summarize-comments');
+  assert.equal(job.state, 'done');
+  await app.close();
+});
+
+test('评论总结：AI 调用失败时不覆盖评论并进入退避重试', async () => {
+  const fakeLlm = {
+    available: () => true,
+    async summarizeComments() { throw new Error('llm down'); },
+    async extract() { throw new Error('评论不应调用通用抽取'); },
+  };
+  const { app, db } = await makeApp({ llm: fakeLlm });
+  const captured = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text: '[1] 失败时这条评论不能丢失。',
+    source: 'extension-comments', source_type: 'comments',
+  } });
+  const before = captured.json().items[0];
+
+  await app.runner.runPending();
+  const after = (await app.inject({ method: 'GET', url: `/api/items/${before.id}` })).json();
+  const job = db.prepare('SELECT * FROM jobs WHERE item_id=?').get(before.id);
+
+  assert.equal(after.content, before.content);
+  assert.equal(after.raw, before.raw);
+  assert.equal(after.summary, '');
+  assert.equal(job.type, 'summarize-comments');
+  assert.equal(job.state, 'pending');
+  assert.equal(job.attempts, 1);
+  assert.match(job.last_error, /llm down/);
+  await app.close();
+});
+
+test('重新整理：评论条目排队评论总结，普通条目仍排队分类', async () => {
+  const { app, store, db } = await makeApp();
+  store.settings.set('auto_clean', '0');
+  store.settings.set('auto_classify', '0');
+  const comment = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text: '[1] 旧评论也需要生成观点总结。',
+    source: 'extension-comments', source_type: 'comments',
+  } });
+  const note = await app.inject({ method: 'POST', url: '/api/capture', payload: { text: '普通条目仍然使用原来的分类流程。' } });
+  const commentId = comment.json().items[0].id;
+  const noteId = note.json().items[0].id;
+
+  assert.equal((await app.inject({ method: 'POST', url: `/api/items/${commentId}/reclassify` })).statusCode, 200);
+  assert.equal((await app.inject({ method: 'POST', url: `/api/items/${noteId}/reclassify` })).statusCode, 200);
+
+  assert.equal(db.prepare('SELECT type FROM jobs WHERE item_id=?').get(commentId).type, 'summarize-comments');
+  assert.equal(db.prepare('SELECT type FROM jobs WHERE item_id=?').get(noteId).type, 'classify');
+  await app.close();
+});
+
+test('重新清洗评论：从清洗后原文恢复并重新排队评论总结', async () => {
+  const { app, store, db } = await makeApp();
+  store.settings.set('auto_clean', '0');
+  store.settings.set('auto_classify', '0');
+  const captured = await app.inject({ method: 'POST', url: '/api/capture', payload: {
+    text: '[1] 原始评论观点应该用于重新总结。',
+    source: 'extension-comments', source_type: 'comments',
+  } });
+  const item = captured.json().items[0];
+  await app.inject({ method: 'PATCH', url: `/api/items/${item.id}`, payload: { content: '旧的 AI 总结正文' } });
+
+  const response = await app.inject({ method: 'POST', url: `/api/items/${item.id}/reclean` });
+  const jobs = db.prepare('SELECT type FROM jobs WHERE item_id=? ORDER BY id').all(item.id);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().content, item.raw);
+  assert.deepEqual(jobs.map((job) => job.type), ['summarize-comments']);
+  await app.close();
+});
+
 test('capture：同一帖子不同选区都可保存，相同选区仍按文本去重', async () => {
   const { app } = await makeApp();
   const url = 'https://www.xiaohongshu.com/explore/abc123';

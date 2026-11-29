@@ -2,6 +2,8 @@ import { $, esc, icon, get, post, timeAgo, KIND_LABEL, debounce, toast, confirmD
 import { state, emit, buildQuery } from './state.js';
 
 const FILTERS = [['', '全部'], ['prompt', 'prompt'], ['skill', 'skill'], ['snippet', '片段'], ['note', '笔记'], ['resource', '推荐资源'], ['unknown', '未分类']];
+// prompt 子类：kind=prompt 时按 collection_hint 归类
+const PROMPT_FILTERS = [['', '全部'], ['image', '图片生成'], ['video', '视频生成'], ['copy', '文案'], ['code', '代码'], ['other', '其他']];
 let loadSeq = 0;
 let shownTotal = 0;
 let firstPaint = true;
@@ -17,7 +19,8 @@ function placeSeg(animate = true) {
 }
 
 export function renderFilters(animate = true) {
-  $('#filters').innerHTML = FILTERS.map(([k, l]) => `<button class="chip-btn" type="button" data-kind="${k}" aria-pressed="${state.kind === k}">${l}</button>`).join('');
+  const filters = state.view.type === 'prompt' ? PROMPT_FILTERS : FILTERS;
+  $('#filters').innerHTML = filters.map(([k, l]) => `<button class="chip-btn" type="button" data-kind="${k}" aria-pressed="${state.view.kind === k || state.kind === k}">${l}</button>`).join('');
   placeSeg(animate);
 }
 
@@ -50,6 +53,12 @@ export async function loadList({ keepSelection = true, skeleton = false } = {}) 
     const q = state.q.trim().toLowerCase();
     rows = all.filter((r) => (!state.kind || r.kind === state.kind) && (!q || `${r.title} ${r.content}`.toLowerCase().includes(q)) && r.status !== 'trash');
     total = rows.length;
+  } else if (v.type === 'prompt') {
+    const all = await get('/api/items?q=' + encodeURIComponent('kind:prompt') + '&limit=200');
+    const q = state.q.trim().toLowerCase();
+    const catMatch = { image: /图|image|海报|封面|banner|logo|icon|插图|配图|照片|绘画|生成图/i, video: /视频|video|分镜|脚本|pv|动画|剪辑|影片/i, copy: /文案|写作|润色|标题|广告语|slogan|脚本|文章|博客|小红书|公众号|推文/i, code: /代码|code|审查|review|debug|重构|编程|开发|工程师|subagent|vibe coding/i, other: /./ }[v.kind];
+    rows = all.rows.filter((r) => { const props = typeof r.props_json === 'string' ? JSON.parse(r.props_json || '{}') : (r.props || {}); return catMatch.test(props.collection_hint || '') && (!q || `${r.title} ${r.content}`.toLowerCase().includes(q)) && r.status !== 'trash'; });
+    total = rows.length;
   } else {
     ({ rows, total } = await get(listUrl()));
   }
@@ -68,10 +77,11 @@ export async function loadList({ keepSelection = true, skeleton = false } = {}) 
   emit('list-loaded');
 }
 
-const VIEW_TITLE = { inbox: '收件箱', all: '全部', favorite: '收藏', trash: '回收站' };
+const VIEW_TITLE = { inbox: '收件箱', all: '全部', favorite: '收藏', trash: '回收站', prompt: 'prompt' };
+const PROMPT_LABEL = { image: '图片生成', video: '视频生成', copy: '文案', code: '代码', other: '其他' };
 function metaName() {
   const v = state.view;
-  return v.type === 'tag' ? `#${v.name}` : v.type === 'collection' ? v.name : VIEW_TITLE[v.type] || '';
+  return v.type === 'tag' ? `#${v.name}` : v.type === 'collection' ? v.name : v.type === 'prompt' ? `prompt · ${PROMPT_LABEL[v.kind] || v.kind}` : VIEW_TITLE[v.type] || '';
 }
 const VIEW_HINT = { inbox: '待整理', all: '不含回收站', favorite: '星标', trash: '可恢复或清空' };
 
@@ -297,12 +307,26 @@ export function initList() {
   $('#filters').addEventListener('click', (e) => {
     const b = e.target.closest('[data-kind]');
     if (!b) return;
-    state.kind = b.dataset.kind;
+    if (state.view.type === 'prompt') { state.view.kind = b.dataset.kind || 'other'; } else state.kind = b.dataset.kind;
     $('#filters').querySelectorAll('.chip-btn').forEach((x) => x.setAttribute('aria-pressed', x === b));
     placeSeg(true);
     loadList();
   });
   $('#q').addEventListener('input', debounce((e) => { state.q = e.target.value; loadList(); }, 220));
+  $('#qSave')?.addEventListener('click', () => {
+    const q = $('#q').value.trim();
+    if (!q) { toast('先输入搜索内容', { error: true }); return; }
+    if (!state.savedSearches.includes(q)) { state.savedSearches.push(q); localStorage.setItem('catch.savedSearches', JSON.stringify(state.savedSearches)); }
+    toast(`已保存搜索：${q}`);
+  });
+  $('#q').addEventListener('focus', () => {
+    const box = $('#qSaved');
+    if (!box || !state.savedSearches?.length) return;
+    box.hidden = false;
+    box.innerHTML = state.savedSearches.map(s => `<button type="button" class="q-saved-item" data-q="${esc(s)}">${esc(s)}</button>`).join('');
+  });
+  $('#q').addEventListener('blur', () => { setTimeout(() => { const b = $('#qSaved'); if (b) b.hidden = true; }, 200); });
+  $('#qSaved')?.addEventListener('click', (e) => { const b = e.target.closest('.q-saved-item'); if (b) { $('#q').value = b.dataset.q; state.q = b.dataset.q; loadList(); $('#qSaved').hidden = true; } });
   empty.addEventListener('click', (e) => {
     if (e.target.closest('#btnClear')) { state.q = ''; state.kind = ''; $('#q').value = ''; renderFilters(false); loadList(); }
     if (e.target.closest('#btnFocusCap')) $('#capText').focus();

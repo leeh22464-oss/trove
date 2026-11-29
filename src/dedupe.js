@@ -63,11 +63,15 @@ export function jaccard(textA, textB) {
   return inter / (a.size + b.size - inter);
 }
 
-export function findDuplicates(db, { contentHash: hash, simhash: sim, url, excludeId = 0 }) {
+export function findDuplicates(db, { contentHash: hash, simhash: sim, url, excludeId = 0, sourceType = '' }) {
   const exact = [];
   const near = [];
   if (hash) {
-    for (const r of db.prepare("SELECT id,title FROM items WHERE content_hash=? AND id!=? AND status!='trash'").all(hash, excludeId)) {
+    const sql = sourceType
+      ? "SELECT id,title FROM items WHERE content_hash=? AND source_type=? AND id!=? AND status!='trash'"
+      : "SELECT id,title FROM items WHERE content_hash=? AND id!=? AND status!='trash'";
+    const params = sourceType ? [hash, sourceType, excludeId] : [hash, excludeId];
+    for (const r of db.prepare(sql).all(...params)) {
       exact.push({ ...r, via: 'hash' });
     }
   }

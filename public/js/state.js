@@ -12,7 +12,9 @@ export const state = {
   collections: [],
   counts: { inbox: 0, all: 0, favorite: 0, trash: 0 },
   expanded: new Set(JSON.parse(localStorage.getItem('catch.expanded') || '[]')),
+  colsOpen: false,          // 集合分组展开状态：默认收起，仅在本次会话内记忆
   settings: {},
+  savedSearches: JSON.parse(localStorage.getItem('catch.savedSearches') || '[]'),
 };
 
 export const bus = new EventTarget();
@@ -24,13 +26,14 @@ export function saveExpanded() {
 }
 
 export function viewKey(v = state.view) {
-  return v.type === 'tag' || v.type === 'collection' ? `${v.type}:${v.id ?? v.name}` : v.type;
+  return v.type === 'tag' || v.type === 'collection' || v.type === 'prompt' ? `${v.type}:${v.id ?? v.name ?? v.kind}` : v.type;
 }
 
 export function buildQuery() {
   const v = state.view;
   const parts = [];
   if (v.type === 'tag') parts.push(`tag:${/\s/.test(v.name) ? `"${v.name}"` : v.name}`);
+  if (v.type === 'prompt') parts.push(`kind:prompt`);
   if (state.kind) parts.push(`kind:${state.kind}`);
   if (state.q.trim()) parts.push(state.q.trim());
   return parts.join(' ');

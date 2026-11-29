@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111210">
+  <title>Catch 宣传片 · 视觉方向</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f5f5f2;
+      --muted: #a4a69f;
+      --dim: #686b64;
+      --lime: #90e203;
+      --cyan: #62d6d1;
+      --orange: #ffa454;
+      --panel: #1a1b19;
+      --line: rgba(242, 245, 237, .14);
+    }
+    * { box-sizing: border-box; }
+    html { background: #111210; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      color: var(--ink);
+      background: #111210;
+      font-family: Inter, "SF Pro Display", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+      letter-spacing: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+    .page { width: min(1380px, 100%); margin: 0 auto; padding: 26px 34px 34px; }
+    .topline { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 22px; }
+    .brand { display: flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 700; font-size: 15px; }
+    .logo { width: 27px; height: 27px; border-radius: 8px; display: grid; place-items: center; position: relative; background: #282a26; font-size: 22px; font-weight: 500; line-height: 1; }
+    .logo::before { content: ""; position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--lime); right: 4px; top: 10px; }
+    .brand-c { transform: translateY(-1px); }
+    .issue { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 9px; }
+    .issue i { width: 6px; height: 6px; background: var(--lime); border-radius: 50%; display: inline-block; }
+    .intro { display: flex; align-items: end; justify-content: space-between; gap: 26px; margin-bottom: 17px; }
+    h1 { margin: 0; font-size: 24px; line-height: 1.2; font-weight: 650; }
+    .intro p { margin: 0; max-width: 520px; color: var(--muted); font-size: 13px; line-height: 1.6; text-align: right; }
+    .film { position: relative; overflow: hidden; isolation: isolate; aspect-ratio: 16 / 8.7; min-height: 400px; border: 1px solid rgba(255,255,255,.12); background: #171816; }
+    .film::before { content: ""; position: absolute; z-index: -1; inset: 0; opacity: .18; background-image: radial-gradient(rgba(255,255,255,.32) .7px, transparent .7px); background-size: 20px 20px; mask-image: linear-gradient(90deg, #000, transparent 80%); }
+    .film::after { content: ""; position: absolute; z-index: -1; width: 58%; height: 1px; right: -12%; top: 21%; background: var(--lime); transform: rotate(-21deg); opacity: .65; box-shadow: 0 58px 0 rgba(98,214,209,.38), 0 116px 0 rgba(255,164,84,.26); }
+    .frame-top { position: absolute; z-index: 6; top: 23px; left: 27px; right: 27px; display: flex; align-items: center; justify-content: space-between; color: #c5c7c1; font: 10px/1.2 ui-monospace, Consolas, monospace; text-transform: uppercase; }
+    .frame-top span:last-child { color: var(--lime); }
+    .hook { position: absolute; z-index: 5; top: 23%; left: 7%; width: 43%; }
+    .hook-kicker { display: flex; gap: 8px; align-items: center; margin-bottom: 18px; color: var(--cyan); font-size: 11px; font-weight: 650; }
+    .hook-kicker::before { content: ""; width: 22px; height: 1px; background: currentColor; }
+    .hook h2 { margin: 0; font-size: clamp(48px, 6.3vw, 88px); font-weight: 760; line-height: .99; letter-spacing: 0; }
+    .hook h2 span { display: block; }
+    .hook h2 .accent-line { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+    .hook h2 .accent-line b { width: 13px; height: 13px; display: inline-block; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 6px rgba(144,226,3,.13); }
+    .hook-copy { margin-top: 22px; color: #c7c9c3; font-size: 14px; line-height: 1.55; }
+    .hook-copy strong { color: var(--ink); font-weight: 650; }
+    .sources { position: absolute; z-index: 4; inset: 0; pointer-events: none; }
+    .source { position: absolute; display: flex; flex-direction: column; gap: 10px; padding: 15px 16px; background: #20221f; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 20px 36px rgba(0,0,0,.3); animation: drift 5s ease-in-out infinite; }
+    .source small { color: #aeb1aa; font: 10px/1.2 ui-monospace, Consolas, monospace; }
+    .source p { margin: 0; font-size: 12px; line-height: 1.4; font-weight: 600; }
+    .source .mark { color: var(--lime); }
+    .source.one { top: 13%; right: 14%; width: 192px; transform: rotate(7deg); animation-delay: -1.6s; }
+    .source.two { top: 47%; right: 8%; width: 174px; transform: rotate(-7deg); border-left: 2px solid var(--cyan); animation-delay: -.6s; }
+    .source.three { bottom: 11%; left: 45%; width: 184px; transform: rotate(4deg); border-left: 2px solid var(--orange); animation-delay: -3s; }
+    .source .chat-row { display: flex; gap: 7px; align-items: center; }
+    .chat-dot { width: 16px; height: 16px; border-radius: 50%; flex: none; background: #60645c; }
+    .source .code { color: #d6daa9; font: 10px/1.55 ui-monospace, Consolas, monospace; }
+    .capture-note { position: absolute; z-index: 7; top: 52%; right: 35%; padding: 8px 11px; background: var(--lime); color: #151712; font-size: 10px; font-weight: 750; transform: rotate(-5deg); box-shadow: 0 7px 22px rgba(144,226,3,.17); animation: pop 3.8s cubic-bezier(.2,.82,.18,1) infinite; }
+    .product { position: absolute; z-index: 3; width: 50%; height: 51%; right: 6%; bottom: 7%; display: grid; grid-template-columns: 24% 34% 42%; overflow: hidden; background: #1c1d1b; border: 1px solid rgba(255,255,255,.18); border-radius: 8px; box-shadow: 0 36px 70px rgba(0,0,0,.46); transform: perspective(1100px) rotateY(-13deg) rotateX(6deg) rotateZ(-4deg); transform-origin: 50% 60%; animation: settle 6s cubic-bezier(.2,.8,.2,1) infinite alternate; }
+    .product-nav { padding: 13px 9px; border-right: 1px solid rgba(255,255,255,.09); background: #191a18; }
+    .product-brand { display: flex; align-items: center; gap: 5px; margin-bottom: 16px; font-size: 9px; font-weight: 700; }
+    .mini-logo { width: 14px; height: 14px; display: grid; place-items: center; border-radius: 4px; background: #30322d; color: var(--lime); font-size: 10px; }
+    .nav-label { height: 6px; width: 55%; margin: 0 0 10px 5px; background: #5b5e57; border-radius: 3px; }
+    .nav-row { height: 18px; margin: 4px 0; padding: 6px; border-radius: 4px; background: transparent; }
+    .nav-row.active { background: rgba(144,226,3,.16); }
+    .nav-row i { display: block; height: 5px; width: 62%; border-radius: 3px; background: #73766e; }
+    .nav-row.active i { background: var(--lime); }
+    .product-list { padding: 12px 10px; border-right: 1px solid rgba(255,255,255,.09); }
+    .searchbar { height: 22px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: #292b27; color: #c3c6bf; font-size: 8px; border-radius: 4px; }
+    .searchbar::before { content: "⌕"; color: #969990; font-size: 14px; }
+    .item { padding: 9px 7px; margin-top: 8px; background: #232522; border: 1px solid rgba(255,255,255,.06); border-radius: 4px; }
+    .item.selected { border-color: rgba(144,226,3,.65); background: #24291d; }
+    .item-title { margin-bottom: 6px; font-size: 8px; font-weight: 650; white-space: nowrap; }
+    .item-line { height: 4px; width: 85%; margin: 4px 0; border-radius: 3px; background: #4d504a; }
+    .item-line.short { width: 56%; }
+    .product-detail { padding: 14px 13px; }
+    .detail-cap { margin-bottom: 8px; color: #a8aaa3; font: 7px/1.2 ui-monospace, Consolas, monospace; }
+    .detail-title { margin-bottom: 10px; font-size: 10px; font-weight: 700; }
+    .detail-copy { font-size: 7px; line-height: 1.65; color: #c1c4bd; }
+    .detail-copy i { color: #d8f389; font-style: normal; }
+    .detail-tag { display: inline-block; margin: 8px 4px 0 0; padding: 3px 6px; border-radius: 20px; background: #30332d; color: #d7e6b0; font-size: 7px; }
+    .cursor { position: absolute; z-index: 8; right: 34%; bottom: 18%; color: var(--ink); font-size: 23px; filter: drop-shadow(0 2px 5px #000); transform: rotate(-16deg); animation: cursor 5s ease-in-out infinite; }
+    .cursor::after { content: "保存"; position: absolute; left: 14px; top: 11px; padding: 4px 7px; color: #141611; background: var(--lime); border-radius: 3px; font-size: 8px; font-weight: 700; white-space: nowrap; }
+    .readout { position: absolute; z-index: 6; right: 27px; bottom: 22px; display: flex; align-items: center; gap: 8px; color: #a7aaa2; font: 9px/1.2 ui-monospace, Consolas, monospace; }
+    .readout i { display: block; width: 54px; height: 2px; background: #555851; }
+    .readout i::after { content: ""; display: block; width: 38%; height: 100%; background: var(--lime); animation: progress 6s linear infinite; }
+    .notes { display: grid; grid-template-columns: 1fr auto; gap: 18px; align-items: center; margin-top: 17px; }
+    .scenes { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .scene { min-width: 0; flex: 1; height: 59px; padding: 9px 11px; display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: #b1b3ad; }
+    .scene.active { border-color: var(--lime); color: var(--ink); background: rgba(144,226,3,.045); }
+    .scene b { display: grid; place-items: center; width: 23px; height: 23px; border-radius: 50%; flex: none; color: #181a15; background: var(--lime); font-size: 10px; }
+    .scene:nth-child(2) b { color: #111615; background: var(--cyan); }
+    .scene:nth-child(3) b { color: #19130d; background: var(--orange); }
+    .scene span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .scene small { display: block; margin-top: 3px; color: var(--dim); font-size: 10px; }
+    .palette { display: flex; align-items: center; gap: 6px; color: #a8aaa4; font-size: 10px; white-space: nowrap; }
+    .swatch { width: 18px; height: 18px; border: 1px solid rgba(255,255,255,.15); border-radius: 3px; }
+    @keyframes drift { 0%,100% { translate: 0 0; } 50% { translate: 0 -9px; } }
+    @keyframes pop { 0%,18%,100% { scale: .85; opacity: 0; } 28%,66% { scale: 1; opacity: 1; } 78% { scale: 1.04; opacity: 1; } }
+    @keyframes settle { from { transform: perspective(1100px) rotateY(-13deg) rotateX(6deg) rotateZ(-4deg) translateY(0); } to { transform: perspective(1100px) rotateY(-9deg) rotateX(3deg) rotateZ(-2deg) translateY(-7px); } }
+    @keyframes cursor { 0%,20%,100% { translate: 15px -2px; } 40%,60% { translate: -8px 12px; } 76% { translate: 0 0; } }
+    @keyframes progress { from { width: 0; } to { width: 100%; } }
+    @media (min-width: 1500px) { .page { padding-top: 32px; } }
+    @media (max-width: 900px) {
+      .page { padding: 19px 20px 26px; }
+      .intro { align-items: start; flex-direction: column; gap: 8px; }
+      .intro p { text-align: left; }
+      .film { min-height: 440px; aspect-ratio: auto; }
+      .hook { top: 21%; left: 7%; width: 57%; }
+      .hook h2 { font-size: 68px; }
+      .product { width: 61%; height: 42%; right: 4%; bottom: 5%; }
+      .source.one { right: 4%; top: 13%; }
+      .source.two { right: 4%; top: 43%; }
+      .source.three { left: 43%; bottom: 7%; }
+      .capture-note { top: 52%; right: 31%; }
+      .notes { grid-template-columns: 1fr; }
+      .palette { justify-content: flex-end; }
+    }
+    @media (max-width: 560px) {
+      body { overflow-x: hidden; }
+      .page { width: 100vw; max-width: 100vw; overflow: hidden; padding: 15px 13px 20px; }
+      .topline, .intro, .film, .notes { width: 100%; min-width: 0; }
+      .issue { flex: none; gap: 0; font-size: 0; }
+      .issue i { width: 7px; height: 7px; }
+      .intro { margin-bottom: 12px; }
+      h1 { font-size: 20px; }
+      .intro p { font-size: 12px; }
+      .film { min-height: 580px; }
+      .frame-top { top: 15px; left: 15px; right: 15px; }
+      .hook { top: 15%; left: 7%; width: 85%; }
+      .hook-kicker { margin-bottom: 12px; }
+      .hook h2 { font-size: 61px; }
+      .hook-copy { margin-top: 14px; font-size: 12px; }
+      .source { min-width: 0; overflow: hidden; }
+      .source.one { top: 47%; left: auto; right: 6%; width: 42%; padding: 11px; }
+      .source.two { top: 61%; left: 5%; right: auto; width: 42%; padding: 11px; }
+      .source.three { left: auto; right: 6%; bottom: 10%; width: 42%; padding: 11px; }
+      .capture-note { top: 61%; right: 32%; }
+      .product { width: 82%; height: 27%; right: 9%; bottom: 3%; opacity: .85; }
+      .cursor { right: 19%; bottom: 13%; }
+      .readout { right: 14px; bottom: 11px; font-size: 8px; }
+      .scenes { display: grid; width: 100%; max-width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; overflow: hidden; }
+      .scene { width: 100%; height: 55px; min-width: 0; padding: 7px 3px; gap: 4px; }
+      .scene b { width: 19px; height: 19px; font-size: 9px; }
+      .scene span { min-width: 0; font-size: 9px; }
+      .scene small { font-size: 9px; }
+      .palette { width: 100%; max-width: 100%; justify-content: flex-end; gap: 4px; font-size: 9px; overflow: hidden; }
+      .swatch { width: 15px; height: 15px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="topline">
+      <div class="brand"><span class="logo"><span class="brand-c">C</span></span><span>Catch</span></div>
+      <div class="issue"><i></i> 宣传片视觉方向 · 01</div>
+    </header>
+    <section class="intro" aria-label="视觉方向">
+      <h1>第一眼先钩住，下一秒就收进来。</h1>
+      <p>快刷屏、突然停住、弹性收录。让信息流的熟悉感接住注意力，再落到 Catch 真正的整理与找回。</p>
+    </section>
+    <section class="film" aria-label="宣传片开场画面预览">
+      <div class="frame-top"><span>catch / motion study</span><span>01 — scroll stop</span></div>
+      <div class="hook">
+        <div class="hook-kicker">每次刷到好 Prompt</div>
+        <h2><span>存了，</span><span class="accent-line">然后呢？<b></b></span></h2>
+        <p class="hook-copy">好东西别再只躺在收藏夹。<br><strong>刷到就收，想用就搜。</strong></p>
+      </div>
+      <div class="sources" aria-hidden="true">
+        <article class="source one">
+          <small>网页片段 · 00:08</small>
+          <p>“让 AI 用产品经理的视角，<span class="mark">拆解这个功能...</span>”</p>
+        </article>
+        <article class="source two">
+          <small>聊天记录 · 昨天</small>
+          <div class="chat-row"><span class="chat-dot"></span><p>这个 prompt 效果不错！</p></div>
+          <p class="mark">我发你，记得存一下</p>
+        </article>
+        <article class="source three">
+          <small>截图识别 · OCR</small>
+          <p class="code">role: editor<br>task: make it clearer<br>tone: concise</p>
+        </article>
+      </div>
+      <div class="product" aria-hidden="true">
+        <div class="product-nav">
+          <div class="product-brand"><span class="mini-logo">C</span>catch</div>
+          <div class="nav-label"></div><div class="nav-row active"><i></i></div><div class="nav-row"><i></i></div><div class="nav-row"><i></i></div>
+          <div class="nav-label" style="margin-top:14px"></div><div class="nav-row"><i></i></div><div class="nav-row"><i></i></div>
+        </div>
+        <div class="product-list">
+          <div class="searchbar">搜索你的 prompt</div>
+          <div class="item selected"><div class="item-title">写出有说服力的产品文案</div><div class="item-line"></div><div class="item-line short"></div></div>
+          <div class="item"><div class="item-title">代码审查与重构助手</div><div class="item-line"></div><div class="item-line short"></div></div>
+          <div class="item"><div class="item-title">把复杂概念讲清楚</div><div class="item-line"></div></div>
+        </div>
+        <div class="product-detail">
+          <div class="detail-cap">PROMPT · 已清洗</div><div class="detail-title">产品文案拆解</div>
+          <div class="detail-copy">你是一位资深产品文案。<br>请围绕 <i>{{产品功能}}</i>，写出<br>清晰、有说服力的介绍…</div>
+          <span class="detail-tag">写作</span><span class="detail-tag">产品</span>
+        </div>
+      </div>
+      <div class="capture-note">✳ 先收好</div>
+      <div class="cursor" aria-hidden="true">↖</div>
+      <div class="readout"><span>SCROLL / STOP / CATCH</span><i></i><span>00:06</span></div>
+    </section>
+    <section class="notes" aria-label="节奏与色彩">
+      <div class="scenes">
+        <div class="scene active"><b>01</b><span>刷到好东西<small>快 · 停</small></span></div>
+        <div class="scene"><b>02</b><span>先收再说<small>拖 · 吸</small></span></div>
+        <div class="scene"><b>03</b><span>要用就搜<small>准 · 快</small></span></div>
+      </div>
+      <div class="palette"><span>色彩</span><i class="swatch" style="background:#111210"></i><i class="swatch" style="background:#90e203"></i><i class="swatch" style="background:#62d6d1"></i><i class="swatch" style="background:#ffa454"></i></div>
+    </section>
+  </main>
+</body>
+</html>

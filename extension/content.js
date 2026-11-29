@@ -82,9 +82,18 @@
   document.addEventListener('selectionchange', () => requestAnimationFrame(updateStashBar));
 
   // ---- 菜单 ----
-  let menu = null;
+  let menu = null, lastSel = '';
   const closeMenu = () => { menu?.remove(); menu = null; };
   document.addEventListener('click', (e) => { if (menu && !menu.contains(e.target) && e.target !== fab) closeMenu(); }, true);
+  // 记录最近一次有效选区：点浮球/菜单会让浏览器清空选区，事后再读就空了
+  document.addEventListener('selectionchange', () => {
+    const t = (window.getSelection()?.toString() || '').trim();
+    if (t) lastSel = t;
+  });
+  fab.addEventListener('pointerdown', () => {
+    const t = (window.getSelection()?.toString() || '').trim();
+    if (t) lastSel = t;
+  }, true);
 
   function openMenu() {
     closeMenu();
@@ -93,9 +102,11 @@
     const r = fab.getBoundingClientRect();
     menu.style.left = Math.min(r.left, innerWidth - 190) + 'px';
     menu.style.top = Math.max(r.top - 140, 8) + 'px'; // 初始占位，渲染后按实际高度修正
-    const sel = (window.getSelection() || '').toString().trim();
+    const sel = (window.getSelection()?.toString() || lastSel || '').trim();
     menu.innerHTML = `
       <button data-a="page">存当前页（正文+图）</button>
+      <button data-a="comments">抓当前评论</button>
+      <button data-a="comments-scroll">滚动加载后抓评论</button>
       ${sel ? `<button data-a="sel">存选中 ${sel.length > 10 ? sel.slice(0, 10) + '…' : sel}</button>` : ''}
       <button data-a="open">打开 Catch</button>`;
     document.documentElement.appendChild(menu);
@@ -108,17 +119,32 @@
       const a = e.target.dataset?.a;
       if (!a) return;
       closeMenu();
-      if (a === 'open') { window.open('http://127.0.0.1:5173', '_blank'); return; }
-      toast('抓取中…');
-      const payload = await buildPayload(a);
-      toast(`抓取中…（${payload.images.length} 张图）`);
-      if (a === 'sel') {
-        const r = await chrome.runtime.sendMessage({ type: 'stashSelection', clip: { text: payload.text, url: payload.url, title: payload.title } });
-        toast(r?.error ? '暂存失败：' + r.error : r?.duplicate ? '这段文字已经暂存' : `已暂存，共 ${r.count} 段`);
+      if (a === 'open') {
+        // 交给后台复用已打开的 Catch 标签页，避免开出一堆重复窗口
+        const r = await chrome.runtime.sendMessage({ type: 'openCatch' }).catch(() => null);
+        if (r?.error) toast('打开失败：' + r.error);
         return;
       }
-      const r = await chrome.runtime.sendMessage({ type: 'capture', payload });
-      toast(r?.error ? '保存失败：' + r.error : (r?.count ? '已保存到 Catch' : '已存在相同内容'));
+      if (a === 'comments') { await saveComments(false); return; }
+      if (a === 'comments-scroll') { await saveComments(true); return; }
+      if (a === 'sel') {
+        const text = sel;
+        if (!text) { toast('没有可保存的选区'); return; }
+        const r = await chrome.runtime.sendMessage({ type: 'stashSelection', clip: { text, url: location.href, title: document.title } });
+        toast(r?.error ? '暂存失败：' + r.error : r?.duplicate ? '这段文字已经暂存' : `已暂存，共 ${r.count} 段`);
+        lastSel = '';
+        return;
+      }
+      toast('抓取中…');
+      try {
+        const payload = await buildPayload(a);
+        toast(`抓取中…（${payload.images.length} 张图）`);
+        const r = await chrome.runtime.sendMessage({ type: 'capture', payload });
+        toast(r?.error ? '保存失败：' + r.error : (r?.count ? '已保存到 Catch' : '已存在相同内容'));
+      } catch (e) {
+        console.error('[Catch] 存当前页出错:', e);
+        toast('抓取出错：' + String(e?.message || e).slice(0, 80));
+      }
     };
   }
 
@@ -127,12 +153,125 @@
   const isXhs = /(^|\.)xiaohongshu\.com$/.test(HOST);
   const xhsNoteId = () => (location.pathname.match(/\/(?:explore|discovery\/item|user\/profile\/[^/]+)\/([0-9a-f]{24})/) || [])[1] || '';
 
+  // 自动滚动评论区触发懒加载：滚动容器到底部 + 点开"展开回复"，直到没有新评论或达到上限
+  async function autoScrollComments() {
+    const root = scope();
+    const pickScroller = () => {
+      const containers = [
+        // 小红书评论弹层的滚动容器是 .note-scroller
+        ...root.querySelectorAll('.note-scroller, .comment-list, .comments-container, .comment-container, [class*="comment-list"], [class*="comments-list"], .list_box, .comment_list'),
+      ].filter((el) => el.scrollHeight > el.clientHeight + 50);
+      return containers[0] || null;
+    };
+    // 点开"展开 N 条回复"，加载楼中楼
+    // 小红书等普通 DOM 用选择器；B 站需定点穿透 shadow 点 #view-more「共 N 条回复」
+    const clickShowMore = () => {
+      let clicked = 0;
+      for (const el of root.querySelectorAll('.show-more, [class*="show-more"], .expand-reply, .view-more-btn')) {
+        if (el.offsetWidth > 0 && clicked < 30) { try { el.click(); clicked++; } catch {} }
+      }
+      // B 站：定点从 bili-comments 容器穿透 shadow 找 #view-more（只在用户选滚动加载时执行，性能可接受）
+      let budget = 3000;
+      const deepClick = (node) => {
+        if (!node || budget-- <= 0 || clicked >= 30) return;
+        // 楼中楼"共 N 条回复"按钮在 bili-comment-replies-renderer shadow 的 #view-more
+        if (node.id === 'view-more' || /view-more/.test((node.className || '') + (node.id || ''))) {
+          if (node.offsetWidth > 0 || node.tagName?.toLowerCase().includes('button')) {
+            try { node.click(); clicked++; } catch {}
+            return;
+          }
+        }
+        if (node.shadowRoot) for (const ch of [...(node.shadowRoot.children || [])]) deepClick(ch);
+        for (const ch of [...(node.children || [])]) deepClick(ch);
+      };
+      for (const bc of root.querySelectorAll ? root.querySelectorAll('bili-comments') : []) deepClick(bc);
+      return clicked;
+    };
+    const count = () => (globalThis.CatchCommentExtractor?.extractComments(root) || []).length;
+    let last = count();
+    let stableRounds = 0;
+    const MAX_ROUNDS = 14;
+    const deadline = Date.now() + 12000; // 总超时 12s，避免在复杂页面卡死
+    for (let round = 0; round < MAX_ROUNDS && stableRounds < 2; round++) {
+      if (Date.now() > deadline) break;
+      try { clickShowMore(); } catch {}
+      const scroller = pickScroller();
+      if (scroller) {
+        scroller.scrollTop = scroller.scrollHeight;
+      } else {
+        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+      }
+      await new Promise((res) => setTimeout(res, 900));
+      let now = last;
+      try { now = count(); } catch {}
+      if (now > last) { last = now; stableRounds = 0; }
+      else stableRounds++;
+      if (last >= 100) break; // 已到抓取上限
+    }
+    return last;
+  }
+
+  async function saveComments(withScroll) {
+    try {
+    const extractor = globalThis.CatchCommentExtractor;
+    const scopeEl = scope();
+    let comments = extractor?.extractComments(scopeEl) || [];
+    console.log('[Catch] 首次识别评论数:', comments.length, 'scope:', scopeEl === document ? 'document' : 'modal', 'withScroll:', withScroll);
+    // 只有用户明确选"滚动加载后抓"才自动滚动（避免默认路径在复杂页面卡死）
+    if (withScroll) {
+      toast(`已加载 ${comments.length} 条，正在滚动加载更多评论…`);
+      await autoScrollComments();
+      comments = extractor?.extractComments(scope()) || [];
+      console.log('[Catch] 滚动后评论数:', comments.length);
+    }
+    const useful = extractor?.filterUsefulComments(comments) || [];
+    console.log('[Catch] 过滤后有用评论数:', useful.length, '样本:', useful.slice(0, 2));
+    if (!comments.length) {
+      toast('没有识别到已加载评论，请先展开或滚动评论区后重试');
+      return;
+    }
+    if (!useful.length) {
+      toast(`已读取 ${comments.length} 条评论，但没有发现实质内容`);
+      return;
+    }
+    const payload = {
+      text: useful.map((text, i) => `[${i + 1}] ${text}`).join('\n\n'),
+      raw_text: useful.map((text, i) => `[${i + 1}] ${text}`).join('\n\n'),
+      url: location.href,
+      title: `评论区 · ${document.title}`,
+      source: 'extension-comments',
+      source_type: 'comments',
+    };
+    toast(`正在保存 ${useful.length} 条有用评论（共读取 ${comments.length} 条）…`);
+    const r = await chrome.runtime.sendMessage({ type: 'capture', payload });
+    console.log('[Catch] capture 响应:', r);
+    // 取 item id：新建的在 r.items[0].id，重复的在 r.duplicate.exact[0].id
+    const itemId = r?.items?.[0]?.id || r?.duplicate?.exact?.[0]?.id || null;
+    const openIt = () => { if (itemId) chrome.runtime.sendMessage({ type: 'openCatchItem', itemId }); };
+    if (r?.error) toast('保存失败：' + r.error);
+    else if (r?.count) {
+      toastWithAction(`已保存 ${useful.length} 条评论，AI 总结生成中`, '查看', openIt);
+    }
+    else if (r?.duplicate?.exact?.length) {
+      toastWithAction('这条评论已经抓过了', '查看', openIt);
+    }
+    else toast('相同评论内容已存在');
+    } catch (e) {
+      console.error('[Catch] 评论抓取出错:', e);
+      toast('抓取出错：' + String(e?.message || e).slice(0, 80));
+    }
+  }
+
   async function buildPayload(mode) {
     const url = location.href, title = document.title;
-    const sel = (window.getSelection() || '').toString().trim();
+    const sel = (window.getSelection()?.toString() || lastSel || '').trim();
     if (isXhs) {
       // 小红书：读页面状态里当前帖子的完整图片列表（不用翻页，也不会混入背后信息流）
-      const note = await chrome.runtime.sendMessage({ type: 'xhsNote', noteId: xhsNoteId() }).catch(() => null);
+      // 加 3s 超时：background executeScript 偶尔不返回会导致 await 永久卡死
+      const note = await Promise.race([
+        chrome.runtime.sendMessage({ type: 'xhsNote', noteId: xhsNoteId() }).catch(() => null),
+        new Promise((res) => setTimeout(() => res(null), 3000)),
+      ]);
       const root = scope();
       const nTitle = note?.title || root.querySelector('#detail-title')?.innerText || title;
       const nDesc = note?.desc || root.querySelector('#detail-desc')?.innerText || '';
@@ -179,10 +318,30 @@
   function toast(msg) {
     let t = document.getElementById('__catch-toast');
     if (!t) { t = document.createElement('div'); t.id = '__catch-toast'; document.documentElement.appendChild(t); }
+    t.innerHTML = '';
     t.textContent = msg;
     t.classList.add('on');
     clearTimeout(t._tm);
     t._tm = setTimeout(() => t.classList.remove('on'), 2600);
+  }
+
+  // 带「查看」按钮的提示：抓取成功后给用户一个直接跳到 Catch 看结果的入口
+  function toastWithAction(msg, actionLabel, onAction, ms = 6000) {
+    let t = document.getElementById('__catch-toast');
+    if (!t) { t = document.createElement('div'); t.id = '__catch-toast'; document.documentElement.appendChild(t); }
+    t.innerHTML = '';
+    const span = document.createElement('span');
+    span.textContent = msg + ' ';
+    t.appendChild(span);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = actionLabel;
+    btn.style.cssText = 'margin-left:8px;padding:2px 10px;border:none;border-radius:6px;background:#fff;color:#111;font-weight:600;cursor:pointer;font-size:inherit';
+    btn.onclick = (e) => { e.stopPropagation(); t.classList.remove('on'); onAction(); };
+    t.appendChild(btn);
+    t.classList.add('on');
+    clearTimeout(t._tm);
+    t._tm = setTimeout(() => t.classList.remove('on'), ms);
   }
 
   fab.onclick = (e) => { e.stopPropagation(); if (moved) { moved = false; return; } menu ? closeMenu() : openMenu(); };

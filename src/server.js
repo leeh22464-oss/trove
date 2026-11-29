@@ -53,6 +53,7 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
   };
   const runner = new JobRunner(theStore, { llm, ocr, emit });
   const plans = new PlanService(theStore, { llm: llm || new LlmClient(theStore.settings, { fetchImpl }) });
+  const aiJobType = (item) => item?.source_type === 'comments' ? 'summarize-comments' : 'classify';
   app.decorate('runner', runner);
   app.decorate('store', theStore);
   app.decorate('db', theDb);
@@ -158,6 +159,7 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
     for (const seg of segments) {
       const r = await capture.capture({
         text: seg, url: finalUrl, title: payload.title, source: payload.source,
+        rawText: segments.length === 1 ? payload.raw_text : '',
         selection: payload.selection, html: payload.html, images: segments.length === 1 ? images : [],
         kindHint: payload.kind || '', sourceType: payload.source_type || '',
         splitImages: payload.split_images === true || payload.split_images === '1' || payload.split_images === 'true',
@@ -284,6 +286,18 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
     const id = Number(req.params.id);
     const it = theDb.prepare('SELECT * FROM items WHERE id=?').get(id);
     if (!it) return reply.code(404).send({ error: 'not found' });
+    if (it.source_type === 'comments') {
+      theStore.snapshot(id, 'reclean');
+      const content = it.raw || it.content;
+      const notes = JSON.parse(it.ai_notes || '{}');
+      delete notes.comment_summary_truncated;
+      theDb.prepare("UPDATE items SET content=?, summary='', ai_notes=?, updated_at=datetime('now') WHERE id=?")
+        .run(content, JSON.stringify(notes), id);
+      theStore.ftsUpdate(id);
+      runner.enqueue(id, 'summarize-comments');
+      emit('item', { id });
+      return capture.getItem(id);
+    }
     const ocr = theDb.prepare("SELECT ocr_text FROM assets WHERE item_id=? AND ocr_text!='' ORDER BY id").all(id).map(a => a.ocr_text);
     const { cleaned, removed, hashtagCandidates } = cleanText(it.raw || '');
     const ocrPart = ocr.length ? cleanText(ocr.join('\n\n')).cleaned : '';
@@ -334,6 +348,73 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
   });
 
   app.post('/api/classify/plans', async (req) => plans.create(req.body || {}));
+  // 快速应用：把条目里 AI 已经给出的 suggested_tags 直接写入，无需生成方案。
+  // 解决「有建议标签但一直没打上」——之前必须走完整方案流程才会落库。
+  app.post('/api/classify/apply-suggested', async (req, reply) => {
+    const onlyUntagged = req.body?.onlyUntagged !== false;
+    const regenerate = req.body?.regenerate === true; // 重跑 LLM 覆盖旧建议（洗掉旧泛标签）
+    const rows = theDb.prepare(`
+      SELECT i.id, i.content, i.ai_notes, i.props_json FROM items i
+      WHERE i.status!='trash' ${onlyUntagged ? 'AND NOT EXISTS(SELECT 1 FROM item_tags it WHERE it.item_id=i.id)' : ''}
+    `).all();
+    const tagIdOf = (name) => {
+      const t = tags.resolve(name);
+      return t ? { id: t.id, isNew: false } : { id: tags.create(name, { status: 'active' }).id, isNew: true };
+    };
+    const collections = theDb.prepare('SELECT id,name,parent_id FROM collections').all();
+    const done = [];
+    for (const r of rows) {
+      let notes = {};
+      try { notes = JSON.parse(r.ai_notes || '{}'); } catch { /* 忽略坏 JSON */ }
+      let suggested = Array.isArray(notes.suggested_tags) ? notes.suggested_tags.filter(Boolean) : [];
+      let hint = null;
+      // 重新生成：调 LLM 出最新建议并回写 ai_notes，洗掉旧泛标签
+      if (regenerate) {
+        try {
+          const { LlmClient } = await import('./llm.js');
+          const client = llm || new LlmClient(theStore.settings, { fetchImpl });
+          // regenerate 不传 relatedTags：旧标签池可能含泛词/串味词，让模型基于本文重新打，再经 cleanTags 归并到已有标签
+          const { parsed } = await client.extract(r.content || '', {
+            relatedTags: tags.frequent(20), // 只给高频池做归并参考，不给内容相似池（避免串味）
+            maxTags: parseInt(theStore.settings.get('ai_tags_per_item')) || 5,
+            collections,
+          });
+          suggested = Array.isArray(parsed?.tags) ? parsed.tags.filter(Boolean) : [];
+          hint = parsed?.collection_hint || null;
+          notes.suggested_tags = suggested;
+          theDb.prepare('UPDATE items SET ai_notes=? WHERE id=?').run(JSON.stringify(notes), r.id);
+        } catch { /* LLM 失败就用旧建议 */ }
+      }
+      // 过滤垃圾/泛标签，复用 plans 的规则
+      suggested = plans.cleanTags(suggested);
+      if (!suggested.length) continue;
+      const props = (() => { try { return JSON.parse(r.props_json || '{}'); } catch { return {}; } })();
+      theStore.snapshot(r.id, 'batch_tag');
+      // regenerate 时先清掉 AI 之前打的旧标签（保留 user 手打的），避免新旧泛标签堆叠
+      if (regenerate) theDb.prepare("DELETE FROM item_tags WHERE item_id=? AND source='ai'").run(r.id);
+      for (const name of suggested) {
+        const { id } = tagIdOf(String(name).trim().slice(0, 60));
+        tags.tagItem(r.id, id, { source: 'ai', confidence: 0.7 });
+      }
+      // 集合建议一并落地：regenerate 的新 hint 优先，否则用 props 里的旧值
+      const colPath = hint || props.collection_hint;
+      // regenerate 覆盖旧归类：先清掉该条目所有集合挂载，只留最新建议，避免新旧叠加挂多个集合
+      if (regenerate) theDb.prepare('DELETE FROM collection_items WHERE item_id=?').run(r.id);
+      if (colPath) {
+        const parts = String(colPath).split('/').map((s) => s.trim()).filter(Boolean).slice(0, 4);
+        let parentId = null;
+        for (const name of parts) {
+          let c = theDb.prepare('SELECT id FROM collections WHERE name=? AND (parent_id IS ? OR parent_id=?)').get(name, parentId, parentId);
+          if (!c) { const ins = theDb.prepare('INSERT INTO collections(name,parent_id) VALUES(?,?)').run(name, parentId); c = { id: Number(ins.lastInsertRowid) }; }
+          parentId = c.id;
+        }
+        if (parentId) theDb.prepare('INSERT INTO collection_items(collection_id,item_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(parentId, r.id);
+      }
+      done.push(r.id);
+    }
+    if (done.length) emit('items', { count: done.length });
+    return { ok: true, count: done.length, ids: done };
+  });
   app.get('/api/classify/plans/:id', async (req) => plans.view(req.params.id));
   app.patch('/api/classify/plans/:id', async (req) => plans.patch(req.params.id, req.body || {}));
   app.post('/api/classify/plans/:id/apply', async (req) => {
@@ -622,15 +703,18 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
   app.post('/api/jobs/retry-failed', async () => {
     return { ok: true, count: runner.retryFailed() };
   });
-  app.post('/api/items/:id/reclassify', async (req) => {
+  app.post('/api/items/:id/reclassify', async (req, reply) => {
     const id = Number(req.params.id);
-    runner.enqueue(id, 'classify');
-    return { ok: true };
+    const item = theDb.prepare('SELECT id,source_type FROM items WHERE id=?').get(id);
+    if (!item) return reply.code(404).send({ error: 'not found' });
+    const type = aiJobType(item);
+    runner.enqueue(id, type);
+    return { ok: true, type };
   });
   app.post('/api/reclassify', async (req) => {
     const onlyInbox = req.body?.inbox !== false;
-    const rows = theDb.prepare(`SELECT id FROM items WHERE status ${onlyInbox ? '=' : '!='} 'inbox'`).all();
-    for (const r of rows) runner.enqueue(r.id, 'classify');
+    const rows = theDb.prepare(`SELECT id,source_type FROM items WHERE status ${onlyInbox ? '=' : '!='} 'inbox'`).all();
+    for (const r of rows) runner.enqueue(r.id, aiJobType(r));
     return { ok: true, count: rows.length };
   });
 
@@ -706,12 +790,69 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
     return { ok: true, added: added.length, ids: added };
   });
 
+  // 智能插图：vision LLM 圈出图里的信息区（图表/流程图/代码…），裁出来插进正文。
+  // 手动触发，不在抓取管线里默认跑。body: { assetIds?: number[] } 限定只处理某些图。
+  app.post('/api/items/:id/smart-figures', async (req, reply) => {
+    const id = Number(req.params.id);
+    const it = theDb.prepare('SELECT id FROM items WHERE id=?').get(id);
+    if (!it) return reply.code(404).send({ error: '条目不存在' });
+    try {
+      const { extractFigures } = await import('./figures.js');
+      const r = await extractFigures(theStore, id, { fetchImpl });
+      if (r.reason === 'no_llm') return reply.code(400).send({ error: '未配置视觉模型（需要 LLM 多模态）' });
+      if (r.reason === 'no_sharp') return reply.code(400).send({ error: '缺少图像处理依赖 sharp' });
+      if (r.reason === 'no_images') return { ok: true, added: [], message: '该条目没有可分析的配图' };
+      if (r.reason === 'no_regions') return { ok: true, added: [], message: '图中没有识别到可裁切的信息区域（图表/流程图/代码等）' };
+      if (r.added.length) { theStore.ftsUpdate(id); emit('item', { id }); }
+      return { ok: true, added: r.added, message: `裁出 ${r.added.filter(a=>!a.dup).length} 张图示已插入正文` };
+    } catch (e) {
+      return reply.code(500).send({ error: String(e.message || e) });
+    }
+  });
+
+  // 图解：把长文本笔记生成结构化 HTML infographic，存为 asset（kind='diagram'）。
+  // 手动触发。重复生成会替换旧图解（幂等）。
+  app.post('/api/items/:id/diagram', async (req, reply) => {
+    const id = Number(req.params.id);
+    const it = theDb.prepare('SELECT * FROM items WHERE id=?').get(id);
+    if (!it) return reply.code(404).send({ error: '条目不存在' });
+    if ((it.content || '').trim().length < 100) return reply.code(400).send({ error: '内容太短，没必要图解' });
+    const client = llm || new LlmClient(theStore.settings, { fetchImpl });
+    if (!client.available()) return reply.code(400).send({ error: '未配置 LLM，请在设置里填写' });
+    try {
+      const { buildDiagramMessages, wrapDiagram } = await import('./diagram.js');
+      const { content: raw } = await client.chat(buildDiagramMessages(it.title, it.content || ''), { json: false, temperature: 0.4, timeoutMs: 150000 });
+      // 服务端注入设计系统 CSS 拼成完整 HTML（LLM 只输出 wrap 片段）
+      const html = wrapDiagram(raw, it.title);
+      if (!/class="wrap"/.test(html) || html.length < 800) throw new Error('生成的图解无效，请重试');
+      // 幂等：删旧图解 asset（文件+记录），只留最新一版
+      const crypto = await import('node:crypto');
+      const fname = 'diagram-' + id + '-' + crypto.createHash('sha256').update(html).digest('hex').slice(0, 10) + '.html';
+      for (const old of theDb.prepare("SELECT id,path FROM assets WHERE item_id=? AND kind='diagram'").all(id)) {
+        theDb.prepare('DELETE FROM assets WHERE id=?').run(old.id);
+        if (old.path) { try { fs.unlinkSync(path.join(ASSETS_DIR, path.basename(old.path))); } catch { /* 已删 */ } }
+      }
+      fs.writeFileSync(path.join(ASSETS_DIR, fname), html, 'utf8');
+      const sha = crypto.createHash('sha256').update(html).digest('hex');
+      const ins = theDb.prepare("INSERT INTO assets(item_id,path,sha256,mime,ocr_state,kind) VALUES(?,?,?,?,?,?)")
+        .run(id, fname, sha, 'text/html', 'skipped', 'diagram');
+      emit('item', { id });
+      return { ok: true, assetId: Number(ins.lastInsertRowid), message: '图解已生成' };
+    } catch (e) {
+      return reply.code(500).send({ error: String(e.message || e) });
+    }
+  });
+
   app.get('/api/assets/:id/file', async (req, reply) => {
     const a = theDb.prepare('SELECT * FROM assets WHERE id=?').get(Number(req.params.id));
     if (!a || !a.path) return reply.code(404).send();
     const p = path.join(ASSETS_DIR, path.basename(a.path));
     if (!fs.existsSync(p)) return reply.code(404).send();
     reply.header('Content-Type', a.mime || 'image/png');
+    // LLM 生成的 HTML 不可全信：禁脚本+禁联网，只允许内联样式，防 XSS/数据外泄
+    if (a.mime === 'text/html') {
+      reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:");
+    }
     return reply.send(fs.readFileSync(p));
   });
 
@@ -793,6 +934,28 @@ export function diffLines(a, b) {
 
 // ---- 独立启动 ----
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+// 出站网络自检：失败时给出可操作提示，而不是让用户在无数条 "fetch failed" 里猜
+async function probeOutbound(settings) {
+  const base = String(settings.get('llm_base_url') || '').replace(/\/+$/, '');
+  const key = settings.get('llm_api_key') || '';
+  if (!base || !key) return;
+  try {
+    const r = await fetch(`${base}/models`, {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(12000),
+    });
+    // 4xx 也说明网络通（只是鉴权/路径问题），这里只关心"连不上"
+    if (r.status >= 500) console.warn(`[网络自检] LLM 返回 HTTP ${r.status}，AI 分类可能失败`);
+  } catch (e) {
+    console.warn('');
+    console.warn('⚠️  [网络自检] 当前进程无法访问外网：' + (e.cause?.code || e.message));
+    console.warn('    影响：AI 分类 / OCR 会全部报 "fetch failed"，但抓取本身仍然可用。');
+    console.warn('    处理：重启 Catch 服务（npm start）即可恢复，数据不受影响。');
+    console.warn('');
+  }
+}
+
 if (isMain) {
   const host = process.env.HOST || '127.0.0.1';
   const port = parseInt(process.env.PORT) || 5173;
@@ -814,4 +977,7 @@ if (isMain) {
   await app.listen({ host, port });
   console.log(`Catch 已启动: http://${host}:${port}`);
   console.log(`Capture token 见设置页 /api/settings`);
+  // 进程内网络自检：长时间运行的进程（尤其 --watch 反复重启）偶尔会失去出站网络能力，
+  // 表现为所有 AI 调用都报 "fetch failed"，但外部命令行正常。启动时探一次，早发现早提示。
+  void probeOutbound(app.store.settings);
 }
