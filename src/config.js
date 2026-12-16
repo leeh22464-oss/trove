@@ -28,6 +28,7 @@ export const DEFAULTS = {
   llm_custom_prompt: '',
   auto_clean: '1',
   auto_classify: '1',
+  auto_apply_suggestions: '0',
   auto_ocr: '1',
   ai_tags_per_item: '5',
   tag_suggest_topk: '30',

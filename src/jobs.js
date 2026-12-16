@@ -1,9 +1,10 @@
 // 后台任务队列：clean / classify / summarize-comments / ocr。失败指数退避，最多 5 次。
 // LLM / OCR 可注入，单个 job 异常不会挂死 runner。
-import { LlmClient, applyCommentSummary, applyExtraction } from './llm.js';
+import { LlmClient, applyCommentSummary, applyExtraction, guessPromptCat } from './llm.js';
 import { createOcrChain } from './ocr/index.js';
 import { prepareImage, mergeSliceTexts, getMeta } from './ocr/preprocess.js';
 import { TagService, heuristicTags } from './tags.js';
+import { cleanTagNames, PlanService } from './plans.js';
 import { cleanText } from './clean.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +19,7 @@ export class JobRunner {
     this.db = store.db;
     this.tags = new TagService(this.db);
     this.llm = llm || new LlmClient(store.settings);
+    this.plans = new PlanService(store, { llm: this.llm });
     this.ocr = ocr || createOcrChain(store.settings);
     this.emit = emit;
     this.timer = null;
@@ -148,7 +150,11 @@ export class JobRunner {
       if (ap.target_models.length) props.target_models = ap.target_models;
       if (ap.collection_hint) props.collection_hint = ap.collection_hint;
       if (ap.is_prompt_confidence) props.prompt_confidence = ap.is_prompt_confidence;
+      props.prompt_cat = ap.prompt_category || '';
       this.db.prepare('UPDATE items SET props_json=? WHERE id=?').run(JSON.stringify(props), item.id);
+      if (settings.get('auto_apply_suggestions') === '1') {
+        this.applySuggestions(item.id, { tags: ap.tags, collection_hint: ap.collection_hint });
+      }
     } else if (settings.get('auto_classify') !== '0') {
       const notes = JSON.parse(item.ai_notes || '{}');
       const tagsToAdd = heuristicTags(cleaned, notes.hashtagCandidates || []);
@@ -162,10 +168,30 @@ export class JobRunner {
         .run('unknown', kind, item.id);
       notes.suggested_tags = tagsToAdd.slice(0, maxTags);
       this.db.prepare('UPDATE items SET ai_notes=? WHERE id=?').run(JSON.stringify(notes), item.id);
+      const hprops = JSON.parse(item.props_json || '{}');
+      hprops.prompt_cat = guessPromptCat(cleaned);
+      this.db.prepare('UPDATE items SET props_json=? WHERE id=?').run(JSON.stringify(hprops), item.id);
+      if (settings.get('auto_apply_suggestions') === '1') {
+        this.applySuggestions(item.id, { tags: tagsToAdd });
+      }
     }
     this.store.ftsUpdate(item.id);
     this.store.touch(item.id);
     this.emit('item', { id: item.id });
+  }
+
+  // auto_apply_suggestions：把 AI 建议直接落库——清洗后的标签写 item_tags(source=ai)，
+  // collection_hint 经集合路径近似匹配落成集合挂载。分类前已有 snapshot('classify') 可回滚。
+  applySuggestions(itemId, { tags = [], collection_hint = '' } = {}) {
+    for (const name of cleanTagNames(tags, this.tags)) {
+      let t = this.tags.resolve(name);
+      if (!t) t = this.tags.create(name, { status: 'active' });
+      this.tags.tagItem(itemId, t.id, { source: 'ai', confidence: 0.7 });
+    }
+    const hint = String(collection_hint || '').trim();
+    if (!hint) return;
+    const leaf = this.plans.ensureCollectionPath(hint, { new_collection_ids: [] });
+    if (leaf) this.db.prepare('INSERT INTO collection_items(collection_id,item_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(leaf, itemId);
   }
 
   // ocr：长图切片 → provider 链 → 文本并入条目

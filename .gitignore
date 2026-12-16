@@ -10,3 +10,11 @@ _*.png
 _*.mjs
 _test.cjs
 _dbg*.js
+
+.agents/skills/
+
+# 本地素材与录屏，不上传仓库
+录屏/
+宫传视频参考/
+宣传视频参考/
+awesome-opus5-5-videos/

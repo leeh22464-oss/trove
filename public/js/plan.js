@@ -29,6 +29,22 @@ function shell(body, foot) {
   <div class="plan-body">${body}</div>${foot ? `<footer class="plan-foot">${foot}</footer>` : ''}`;
 }
 
+function renderRunResult(r, { mode = 'regenerate' } = {}) {
+  const failed = r.failures || [];
+  const title = mode === 'regenerate' ? '重新分类结果' : '补打标签结果';
+  const first = failed[0];
+  const detail = first
+    ? `<div class="classify-result-error"><strong>${esc(first.label || '处理失败')}</strong><span>${esc(first.error || '未知错误')}</span><small>${esc(first.detail || '')}</small></div>`
+    : '';
+  const skipped = r.skipped ? `<span class="classify-result-skip"><b>${r.skipped}</b> 条跳过</span>` : '';
+  const box = `<aside class="classify-result${r.failed ? ' has-error' : ''}" role="status">
+    <div class="classify-result-head"><strong>${title}</strong><span>${r.failed ? '部分失败' : '已完成'}</span></div>
+    <div class="classify-result-stats"><span><b>${r.count || 0}</b>已处理</span><span><b>${r.failed || 0}</b>失败</span>${skipped}</div>
+    ${detail}${r.failed > 1 ? `<small class="classify-result-more">另有 ${r.failed - 1} 条失败，可查看服务设置或稍后重试。</small>` : ''}
+  </aside>`;
+  $('.plan-body', host())?.insertAdjacentHTML('afterbegin', box);
+}
+
 function renderStart(inboxTotal) {
   host().innerHTML = shell(`<div class="empty" style="margin-top:48px">
     <h3>让 AI 给收件箱出一份分类方案</h3>
@@ -51,6 +67,7 @@ function renderStart(inboxTotal) {
       toast(r.count ? `已给 ${r.count} 条打上标签` : '没有可补打标签的条目');
       emit('refresh');
       renderStart(Math.max(0, inboxTotal - r.count));
+      renderRunResult(r, { mode: 'quick' });
     } catch (e) { toast(e.message, { error: true }); qt.disabled = false; qt.textContent = '一键打上已有建议标签'; }
   };
   const rt = $('#plReTag');
@@ -59,10 +76,17 @@ function renderStart(inboxTotal) {
     rt.disabled = true; rt.textContent = 'AI 处理中…';
     try {
       const r = await post('/api/classify/apply-suggested', { onlyUntagged: false, regenerate: true });
-      toast(r.count ? `已重新分类并打标签 ${r.count} 条` : '没有可处理的条目');
+      const msg = r.count ? `已重新分类并打标签 ${r.count} 条` : '没有生成可应用的分类';
+      if (r.failed) toast(`${msg}；${r.failed} 条失败：${r.failures?.[0]?.error || '请检查 LLM 配置和网络'}`, { error: true });
+      else toast(msg);
       emit('refresh');
       renderStart(Math.max(0, inboxTotal - r.count));
-    } catch (e) { toast(e.message, { error: true }); rt.disabled = false; rt.textContent = '重新生成并打标签'; }
+      renderRunResult(r);
+    } catch (e) {
+      toast(e.message, { error: true });
+    } finally {
+      rt.disabled = false; rt.textContent = '重新生成并打标签';
+    }
   };
 }
 
@@ -91,11 +115,10 @@ export function renderPlan() {
     <div class="top"><input type="checkbox" ${it.exclude ? '' : 'checked'} data-inc="${it.item_id}" aria-label="包含：${esc(it.title)}">
       <span class="grow">${esc(it.title)}</span><span class="kind" data-k="${esc(it.kind)}">${esc(it.kind)}</span></div>
     ${it.error ? `<p class="status-line bad" style="margin-top:8px">${icon('triangle-alert', 'ico-sm')}生成失败：${esc(it.error)}</p>` : ''}
-    <div class="plan-row"><span class="lbl">标签</span>
-      ${it.add_tags.map((t) => `<span class="tag-chip">#${esc(t)}${it.new_tags.includes(t) ? '<span class="new-dot" title="新建标签"></span>' : ''}<button class="x" type="button" data-rm="${it.item_id}" data-t="${esc(t)}" aria-label="移除 ${esc(t)}">${icon('x', 'ico-sm')}</button></span>`).join('')}
-      <input class="tag-add" data-add="${it.item_id}" placeholder="+ 标签" aria-label="给 ${esc(it.title)} 添加标签"></div>
-    <div class="plan-row"><span class="lbl">集合</span>
-      <input class="tag-add" style="width:180px;border-style:solid" list="colList" data-col="${it.item_id}" value="${esc(it.collection || '')}" placeholder="不归入集合" aria-label="集合"></div></div>`).join('');
+    <div class="plan-meta">
+      <span class="pl-tags">${it.add_tags.map((t) => `<span class="tag-chip">#${esc(t)}${it.new_tags.includes(t) ? '<span class="new-dot" title="新建标签"></span>' : ''}<button class="x" type="button" data-rm="${it.item_id}" data-t="${esc(t)}" aria-label="移除 ${esc(t)}">${icon('x', 'ico-sm')}</button></span>`).join('')}
+      <input class="tag-add" data-add="${it.item_id}" placeholder="+ 标签" aria-label="给 ${esc(it.title)} 添加标签"></span>
+      <input class="tag-add col-in" style="border-style:solid" list="colList" data-col="${it.item_id}" value="${esc(it.collection || '')}" placeholder="集合" aria-label="集合"></div></div>`).join('');
 
   const merges = p.plan.merges.map((m, i) => `<div class="merge-row">${icon('merge')}<span class="grow">合并标签：<strong>#${esc(m.from)}</strong> 合并进 <strong>#${esc(m.to)}</strong></span><button class="btn sm" type="button" data-nomerge="${i}">忽略</button></div>`).join('');
 
@@ -111,16 +134,20 @@ export function renderPlan() {
 }
 
 function renderApplied() {
+  const s = stats();
   const usedCols = [...new Set(plan.plan.items.filter((i) => !i.exclude && i.collection).map((i) => i.collection))];
-  const colBtns = usedCols.map((c) => {
+  const colChips = usedCols.map((c) => {
     const col = state.collections.find((x) => x.name === c);
-    return `<button class="btn" type="button" data-col-view="${col ? col.id : ''}" data-col-name="${esc(c)}">${icon('folder')}查看集合「${esc(c)}」</button>`;
-  }).join(' ');
+    return `<button class="col-chip" type="button" data-col-view="${col ? col.id : ''}" data-col-name="${esc(c)}">${icon('folder', 'ico-sm')}${esc(c)}</button>`;
+  }).join('');
   host().innerHTML = shell(`<div class="empty" style="margin-top:40px">
-    <h3 style="color:var(--c-ok)">已应用</h3>
-    <p style="max-width:520px;margin:0 auto">已写入标签${usedCols.length ? '，归入集合 ' + usedCols.map(c => `<strong>${esc(c)}</strong>`).join('、') : ''}。每条在应用前都存了版本，可整体撤销。</p>
-    <div class="applied-next">${colBtns}<button class="btn ghost" type="button" id="plGoAll">${icon('layers')}查看全部条目</button><button class="btn" type="button" id="plUndo">${icon('undo-2')}撤销这次方案</button></div></div>`, '');
+    <h3>已应用</h3>
+    <p class="applied-sum">已处理 <strong>${s.n}</strong> 条 · 新建 <strong>${s.newTags}</strong> 个标签 · 归入 <strong>${usedCols.length}</strong> 个集合。每条在应用前都存了版本，可整体撤销。</p>
+    ${usedCols.length ? `<div class="applied-cols">${colChips}</div>` : ''}
+    <div class="applied-next"><button class="btn" type="button" id="plGoAll">${icon('layers')}查看全部条目</button>${plan.plan.truncated ? `<button class="btn primary" type="button" id="plNextBatch2">${icon('wand-sparkles')}继续分类下一批</button>` : ''}<button class="btn ghost" type="button" id="plUndo">${icon('undo-2')}撤销这次方案</button></div></div>`, '');
   bindShell();
+  const nb = $('#plNextBatch2');
+  if (nb) nb.onclick = () => generate({ scope: 'inbox' });
   $('#plUndo').onclick = async () => {
     try {
       const r = await post(`/api/classify/plans/${plan.id}/undo`);

@@ -53,16 +53,17 @@ export function coverageRatio(llmContent, cleaned) {
 }
 
 export const EXTRACT_SYSTEM = `你是一个内容整理助手，帮助用户把随手收集的文本整理成可复用的 prompt/skill 库条目。
-严格按照 JSON 输出，不要输出任何其他内容。当文本在推荐、介绍或建议使用一个或多个网站、项目、应用或工具时，分类为 resource——既包括只讲一个资源的，也包括"清单/合集/盘点/推荐列表"这类列出一串资源的文本。普通顺带提及、作为例子的名字、prompt/skill 本身不要归为 resource。
+严格按照 JSON 输出，不要输出任何其他内容。kind=resource 仅当这条内容的主题就是某个或某些资源本身：整篇在介绍、推荐、测评一个网站/项目/应用/工具，或是"清单/合集/盘点/推荐列表"这类以多个资源为主体的文本。以下情况一律不是 resource，按正文实际主题归 note/prompt/skill 等：方法、经验、观点、教程类笔记中顺带提到工具名或贴了工具链接；工具只是达成某件事的手段；把工具作为例子、对比或引用出现。
 
-链接规则：资源链接优先沿用原文里明确给出的官网/项目页（如"官网：xxx.com"、括号里的域名）；原文没给链接的，仅在你确实知道其官方域名/项目页时补全，不能猜测或编造，不确定时 url_confidence 给低分并留空 official_url。JSON 字段：
+链接规则（重要）：resource 类型的条目，resource.items 里**每个资源的 official_url 都是必填项**——小红书等平台正文不能贴链接，原文只有资源名字是常态，你的核心价值就是靠自身知识把名字补全成可点击链接。要求：(1) 原文明确给出的链接优先沿用；(2) 原文没给的，根据你的知识补全官网/项目页——知名网站、组件库、工具你都应该知道（如 HeroUI→heroui.com、Pexels→pexels.com），置信度给 0.8~1.0；名字有域名形态时（如 landing.love、21st.dev）直接补 https 前缀，置信度 0.9+；(3) 只有完全没听过、无法合理推断的名字才留空并把 url_confidence 给 0.5 以下。宁可补全后标「待确认」，也不要因为"原文没写"就大面积留空。JSON 字段：
 {
   "kind": "prompt|skill|snippet|note|resource|unknown",
   "title": "不超过40字的中文标题",
-  "content": "整理后的正文，用 Markdown 排版。规则：(1) 删除与本体无关的噪声——作者寒暄、求点赞收藏、评论区引导、AI 的回答、图片里的版式碎片文字（海报标语、装饰字、水印、OCR 产生的零散单词）；(2) 保留下来的正文必须**全部保留、不得删减要点**，列表/步骤/分点一段都不能少；(3) 必须做结构化排版：用 ## 或 ### 给不同主题分节，把并列的条目/步骤/要点拆成列表，关键术语用 **加粗**，必要时用表格；(4) 严禁改写 prompt 本身的措辞和原意，只调整结构、换行和分节。禁止原样照抄整段不分节。",
+  "content": "整理后的正文，用 Markdown 排版。规则：(1) 删除与本体无关的噪声——作者寒暄、求点赞收藏、评论区引导、AI 的回答、纯装饰性的版式碎片文字（海报标语、水印、无含义的零散单词）；(2) 但是：OCR 识别出的**步骤、流程、列表、操作说明、方法要点、参数、示例、工具名称与用法**，即使排版零散、带有编号或截图界面感，也属于正文干货，**必须保留并整理**，不得当作噪声删除——很多帖子的核心内容就在截图里，删掉它们等于删掉正文；(3) 保留下来的正文必须**全部保留、不得删减要点**，列表/步骤/分点一段都不能少；(4) 必须做结构化排版：用 ## 或 ### 给不同主题分节，把并列的条目/步骤/要点拆成列表，关键术语用 **加粗**，必要时用表格；(5) 严禁改写 prompt 本身的措辞和原意，只调整结构、换行和分节。禁止原样照抄整段不分节。",
   "summary": "一句话中文摘要，不超过60字",
   "tags": ["最多 N_TAGS 个标签。要求具体，不要只打大类：单字/两字的大词（学习、设计、提示词、工具、编程、AI）只允许作为层级前缀（如 学习/方法论、设计/配色、提示词/绘画），不能单独作为标签；每条至少给一个能定位到具体主题或场景的标签。优先从下方已有标签中选择，确实没有合适的才新建，嵌套标签用 斜杠 分隔如 写作/润色。禁止用 待分类、图片、图片内容、内容、笔记 这类无信息词"],
   "collection_hint": "建议归入的集合层级路径，用 斜杠 分层如 写作/提示词、AI/工程实践、求职/面试复盘。要求：(1) 尽量给到二级（父/子），一级是大主题、二级是具体方向，不要只给一个大类；(2) 下方给了已有集合树时优先复用其中的路径，不要造近义的新一级；(3) 这条内容确实不属于任何明确主题时留空字符串，不要为了凑数硬塞大筐",
+  "prompt_category": "仅当 kind=prompt 时判断这条 prompt 的用途，取值 image|video|copy|code|other 之一：image=图片/绘图/海报/Logo，video=视频/分镜/动画/脚本，copy=文案/写作/翻译/标题，code=编程/代码审查/Agent/Subagent/开发流程，other=其他或无法判断；kind 不是 prompt 时留空字符串",
   "variables": ["prompt 中出现的变量名列表，如 {{变量}}、[占位]、{变量}"],
   "target_models": ["适用模型，如 GPT-4o、Claude、Midjourney，可为空数组"],
   "removed_notes": "你删掉了哪些无关内容的简短说明",
@@ -140,14 +141,22 @@ export function buildExtractMessages({ cleaned, relatedTags, maxTags = 5, custom
   const tagList = relatedTags.length
     ? relatedTags.map(t => `- ${t.name}${t.count ? `（用过 ${t.count} 次）` : ''}`).join('\n')
     : '（暂无已有标签）';
-  // 集合树：列出 "父/子" 全路径，让 LLM 优先复用现有层级
-  const nameOf = (id) => collections.find((c) => c.id === id)?.name;
-  const fullPaths = collections.map((c) => c.parent_id ? `${nameOf(c.parent_id)}/${c.name}` : c.name);
+  // 集合树：递归列出完整路径，让 LLM 能区分同名的不同分支
+  const byId = new Map(collections.map((c) => [c.id, c]));
+  const pathOf = (id, seen = new Set()) => {
+    const c = byId.get(id);
+    if (!c || seen.has(id)) return '';
+    const next = new Set(seen).add(id);
+    const parent = c.parent_id ? pathOf(c.parent_id, next) : '';
+    return parent ? `${parent}/${c.name}` : c.name;
+  };
+  const fullPaths = collections.map((c) => pathOf(c.id)).filter(Boolean);
   const colTree = fullPaths.length ? fullPaths.join('、') : '（暂无）';
   const user = [
     customPrompt ? `用户附加指令：${customPrompt}\n` : '',
     `已有标签（只在确实相关时才复用，不要因为是高频就乱贴；没有合适的就新建）：\n${tagList}\n`,
-    `已有集合路径（collection_hint 优先从这里选，确实不合适才新建）：${colTree}\n`,
+    `已有集合路径（只在语义确实匹配时复用；没有合适的二级方向就新建一个具体的“一级/二级”路径；不要为了复用把不同主题塞进大类）：${colTree}\n`,
+    `集合粒度要求：一级只表示稳定的大主题，二级必须是可检索的具体方向（例如 AI/工程实践、设计/配色、求职/面试）；不要只返回“AI”“学习成长”“工具”等孤立大类。若已有集合都不适合，允许创建新的具体二级方向，但不要创建“其他/资料/资源”等空桶。\n`,
     `每条最多 ${maxTags} 个标签。\n`,
     `待整理文本：\n\`\`\`\n${cleaned}\n\`\`\``,
   ].join('\n');
@@ -275,6 +284,16 @@ export function guessKind(text) {
   return 'unknown';
 }
 
+// prompt 用途兜底分类：无 LLM 时按内容关键词猜 image|video|copy|code|other
+export function guessPromptCat(text) {
+  const s = String(text || '');
+  if (/图|image|海报|封面|banner|logo|icon|插图|配图|照片|绘画|midjourney|dall-?e/i.test(s)) return 'image';
+  if (/视频|video|分镜|脚本|pv|动画|剪辑|影片|sora|runway|kling/i.test(s)) return 'video';
+  if (/代码|code|审查|review|debug|重构|编程|开发|工程师|subagent|vibe coding|agent/i.test(s)) return 'code';
+  if (/文案|写作|润色|标题|广告语|slogan|文章|博客|小红书|公众号|推文|翻译|copywriting/i.test(s)) return 'copy';
+  return 'other';
+}
+
 // 应用 LLM 结果到条目：带防幻觉校验
 // overlapThreshold 0.35：排版必然插入 ## / - / ** 等标记，会打断 4-gram 连续匹配，
 // 阈值过高会把正常的结构化排版误判成"幻觉改写"。0.35 仍足以拦住整段编造的内容。
@@ -322,6 +341,7 @@ export function applyExtraction(parsed, cleaned, { overlapThreshold = 0.35 } = {
   out.summary = String(parsed.summary || '').slice(0, 300);
   out.tags = Array.isArray(parsed.tags) ? parsed.tags.map(String).filter(Boolean).slice(0, 10) : [];
   out.collection_hint = String(parsed.collection_hint || '');
+  out.prompt_category = ['image', 'video', 'copy', 'code', 'other'].includes(parsed.prompt_category) ? parsed.prompt_category : '';
   out.variables = Array.isArray(parsed.variables) ? parsed.variables.map(String) : [];
   out.target_models = Array.isArray(parsed.target_models) ? parsed.target_models.map(String) : [];
   out.removed_notes = String(parsed.removed_notes || '');

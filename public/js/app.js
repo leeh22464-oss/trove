@@ -6,7 +6,6 @@ import { showItem, renderEmpty, refreshCurrent, copyItem, toggleFavorite, curren
 import { openPlan, closePlan } from './plan.js';
 import { openSettings, openIo, openPending, openKind, openCollection, openNewCollection } from './dialogs.js';
 import { openPalette, paletteKeyLabel } from './palette.js';
-import { initLiquidChrome } from './liquidChrome.js';
 
 const app = $('#app');
 const narrow = () => matchMedia('(max-width: 880px)').matches;
@@ -60,20 +59,7 @@ window.addEventListener('catch-selection-clips', e => {
   else pendingSelectionClips.push(...clips);
 });
 
-// 液态金属背景单例：总览/下钻/条目浮层共用一份，引用计数管理生命周期
-const chromeBg = { host: null, stop: null, refs: 0 };
-function chromeBgAcquire() {
-  if (!chromeBg.host) {
-    chromeBg.host = document.createElement('div');
-    chromeBg.host.className = 'ft-host'; chromeBg.host.setAttribute('aria-hidden', 'true');
-    document.body.appendChild(chromeBg.host);
-    chromeBg.stop = initLiquidChrome(chromeBg.host, { color: '#9ecb6a', speed: 0.25, amplitude: 0.4, detail: 5, thickness: 1.1, depth: 1, roughness: 0.35, exposure: 1.1, interactive: true, rippleStrength: 1, tilt: 1 });
-  }
-  let released = false;
-  return () => { if (released) return; released = true; chromeBg.stop?.(); chromeBg.stop = null; chromeBg.host?.remove(); chromeBg.host = null; };
-}
-
-// 集合条目浮层：悬浮展示该集合条目，液态金属背景，不切主视图
+// 集合条目浮层：悬浮展示该集合条目，不切主视图（液态金属背景由 openDialog 统一提供）
 async function openCollectionView(col, back) {
   const items = await get(`/api/collections/${col.id}/items`);
   openDialog({
@@ -82,7 +68,6 @@ async function openCollectionView(col, back) {
       ? `<ul class="colitems">${items.map((it) => `<li><div class="colit" role="button" tabindex="0" data-open="${it.id}"><div class="ci-row"><div class="ci-title">${esc(it.title || '(未命名)')}</div><div class="ci-kind" data-k="${esc(it.kind)}">${esc({ prompt: 'prompt', skill: 'skill', snippet: '片段', note: '笔记', resource: '推荐资源', unknown: '未分类' }[it.kind] || it.kind)}</div></div><div class="ci-sum">${esc((it.summary || '').slice(0, 60))}</div></div></li>`).join('')}</ul>`
       : '<p class="empty-hint">这个集合还没有条目。把条目加进来后在这里快速浏览。</p>'}</div>`,
     onMount: (d) => {
-      d._ft = chromeBgAcquire();
       const head = d.querySelector('.dlg-head');
       if (head && back) {
         const backBtn = document.createElement('button');
@@ -126,7 +111,6 @@ async function openCollectionsSheet() {
       title: pid ? parentName : '', wide: true, cls: 'colsheet',
       body: `<div class="colv-content">${cols.length ? grid : '<p class="empty-hint">这一层还没有集合。</p>'}</div>`,
       onMount: (d) => {
-        d._ft = chromeBgAcquire();
         const head = d.querySelector('.dlg-head');
         if (head) {
           if (pid) {

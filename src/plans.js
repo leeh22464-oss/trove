@@ -13,6 +13,21 @@ const JUNK_TAGS = new Set(['待分类', '图片', '图片内容', '内容', '笔
 // 只能作前缀、不能单独成标签的主题大类（kind 已表达的不再重复：提示词→prompt、笔记→note）
 const BROAD_ONLY = new Set(['学习', '设计', 'ai', '生活', '工作', '提示词', '笔记', '学习资源', '技能', '方法', '经验']);
 
+// 独立版标签清洗：jobs 自动写入等场景复用，tagService 需有 resolve()
+export function cleanTagNames(list, tagService) {
+  const out = [];
+  for (const t of list || []) {
+    const resolved = tagService.resolve(t);
+    const name = resolved ? resolved.name : normalizeTag(t);
+    if (!name || out.includes(name)) continue;
+    if (JUNK_TAGS.has(name)) continue;
+    // 裸大词（无 / 层级）过滤掉——必须落到具体方向才算有效标签
+    if (!name.includes('/') && BROAD_ONLY.has(name)) continue;
+    out.push(name);
+  }
+  return out;
+}
+
 export class PlanService {
   constructor(store, { llm = null } = {}) {
     this.store = store;
@@ -133,8 +148,10 @@ export class PlanService {
     for (const t of sibs) {
       const tn = norm(t.name), tc = core(t.name);
       if (!tn) continue;
-      if (tn === n || tn.includes(n) || n.includes(tn)) return t;
-      if (cn && tc && (tc === cn || tc.includes(cn) || cn.includes(tc))) return t;
+      if (tn === n) return t;
+      // 仅允许较长名称的明确包含关系，避免把不同方向误合并进同一个大桶。
+      if (n.length >= 4 && tn.length >= 4 && (tn.includes(n) || n.includes(tn))) return t;
+      if (cn && tc && cn.length >= 3 && tc.length >= 3 && (tc === cn || tc.includes(cn) || cn.includes(tc))) return t;
     }
     // 仅顶级：主题别名映射（面试技巧→求职、前端开发→工具）
     if (parentId == null) {
@@ -158,17 +175,7 @@ export class PlanService {
   }
 
   cleanTags(list) {
-    const out = [];
-    for (const t of list || []) {
-      const resolved = this.tags.resolve(t);
-      const name = resolved ? resolved.name : normalizeTag(t);
-      if (!name || out.includes(name)) continue;
-      if (JUNK_TAGS.has(name)) continue;
-      // 裸大词（无 / 层级）过滤掉——必须落到具体方向才算有效标签
-      if (!name.includes('/') && BROAD_ONLY.has(name)) continue;
-      out.push(name);
-    }
-    return out;
+    return cleanTagNames(list, this.tags);
   }
 
   refreshNewTags(plan) {
@@ -222,7 +229,9 @@ export class PlanService {
         this.store.snapshot(it.item_id, 'plan_apply');
         const prevTags = db.prepare('SELECT tag_id, source, confidence FROM item_tags WHERE item_id=?').all(it.item_id);
         const prevCols = db.prepare('SELECT collection_id FROM collection_items WHERE item_id=?').all(it.item_id).map(r => r.collection_id);
-        undo.items.push({ item_id: it.item_id, tags: prevTags, collections: prevCols });
+        const prevStatus = db.prepare('SELECT status FROM items WHERE id=?').get(it.item_id)?.status || 'inbox';
+        undo.items.push({ item_id: it.item_id, tags: prevTags, collections: prevCols, status: prevStatus });
+        db.prepare("UPDATE items SET status='curated', updated_at=datetime('now') WHERE id=?").run(it.item_id);
         for (const name of it.add_tags) this.tags.tagItem(it.item_id, tagIdOf(name), { source: 'ai', confidence: 0.7 });
         if (it.collection) {
           // collection 可能是层级路径 "父/子/孙"，逐级 find-or-create，挂到叶子
@@ -267,6 +276,7 @@ export class PlanService {
             db.prepare('INSERT INTO collection_items(collection_id,item_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(cid, it.item_id);
           }
         }
+        if (it.status) db.prepare('UPDATE items SET status=?, updated_at=datetime(\'now\') WHERE id=?').run(it.status, it.item_id);
       }
       for (const id of u.new_tag_ids) {
         db.prepare('DELETE FROM item_tags WHERE tag_id=?').run(id);

@@ -1,5 +1,6 @@
 import { $, esc, icon, get, post, timeAgo, KIND_LABEL, debounce, toast, confirmDialog, openDialog, closeDialog } from './lib.js';
 import { state, emit, buildQuery } from './state.js';
+import { promptCatOf } from './nav.js';
 
 const FILTERS = [['', '全部'], ['prompt', 'prompt'], ['skill', 'skill'], ['snippet', '片段'], ['note', '笔记'], ['resource', '推荐资源'], ['unknown', '未分类']];
 // prompt 子类：kind=prompt 时按 collection_hint 归类
@@ -30,7 +31,9 @@ function listUrl() {
   let q = buildQuery();
   if (v.type === 'trash') p.set('status', 'trash');
   else if (v.type === 'inbox') q = `status:inbox ${q}`;
-  else if (v.type === 'all' || v.type === 'tag' || v.type === 'favorite') p.set('status', 'all');
+  else if (v.type === 'archived') q = `status:archived ${q}`;
+  // 全部：不传 status，走默认 active = inbox+curated，归档不进全部
+  else if (v.type === 'tag' || v.type === 'favorite') p.set('status', 'all');
   if (v.type === 'favorite') q = `is:favorite ${q}`;
   return `/api/items?${p}&q=${encodeURIComponent(q.trim())}`;
 }
@@ -51,13 +54,12 @@ export async function loadList({ keepSelection = true, skeleton = false } = {}) 
   if (v.type === 'collection') {
     const all = await get(`/api/collections/${v.id}/items`);
     const q = state.q.trim().toLowerCase();
-    rows = all.filter((r) => (!state.kind || r.kind === state.kind) && (!q || `${r.title} ${r.content}`.toLowerCase().includes(q)) && r.status !== 'trash');
+    rows = all.filter((r) => (!state.kind || r.kind === state.kind) && (!q || `${r.title} ${r.content}`.toLowerCase().includes(q)) && r.status !== 'trash' && r.status !== 'archived');
     total = rows.length;
   } else if (v.type === 'prompt') {
     const all = await get('/api/items?q=' + encodeURIComponent('kind:prompt') + '&limit=200');
     const q = state.q.trim().toLowerCase();
-    const catMatch = { image: /图|image|海报|封面|banner|logo|icon|插图|配图|照片|绘画|生成图/i, video: /视频|video|分镜|脚本|pv|动画|剪辑|影片/i, copy: /文案|写作|润色|标题|广告语|slogan|脚本|文章|博客|小红书|公众号|推文/i, code: /代码|code|审查|review|debug|重构|编程|开发|工程师|subagent|vibe coding/i, other: /./ }[v.kind];
-    rows = all.rows.filter((r) => { const props = typeof r.props_json === 'string' ? JSON.parse(r.props_json || '{}') : (r.props || {}); return catMatch.test(props.collection_hint || '') && (!q || `${r.title} ${r.content}`.toLowerCase().includes(q)) && r.status !== 'trash'; });
+    rows = all.rows.filter((r) => (!v.kind || promptCatOf(r) === v.kind) && (!q || `${r.title} ${r.content}`.toLowerCase().includes(q)) && r.status !== 'trash' && r.status !== 'archived');
     total = rows.length;
   } else {
     ({ rows, total } = await get(listUrl()));
@@ -77,13 +79,13 @@ export async function loadList({ keepSelection = true, skeleton = false } = {}) 
   emit('list-loaded');
 }
 
-const VIEW_TITLE = { inbox: '收件箱', all: '全部', favorite: '收藏', trash: '回收站', prompt: 'prompt' };
+const VIEW_TITLE = { inbox: '收件箱', all: '全部', favorite: '收藏', archived: '归档', trash: '回收站', prompt: 'prompt' };
 const PROMPT_LABEL = { image: '图片生成', video: '视频生成', copy: '文案', code: '代码', other: '其他' };
 function metaName() {
   const v = state.view;
   return v.type === 'tag' ? `#${v.name}` : v.type === 'collection' ? v.name : v.type === 'prompt' ? `prompt · ${PROMPT_LABEL[v.kind] || v.kind}` : VIEW_TITLE[v.type] || '';
 }
-const VIEW_HINT = { inbox: '待整理', all: '不含回收站', favorite: '星标', trash: '可恢复或清空' };
+const VIEW_HINT = { inbox: '待整理', all: '未归档', favorite: '星标', archived: '已收起，可随时取回', trash: '可恢复或清空' };
 
 function countTo(el, to) {
   const from = shownTotal;
@@ -112,6 +114,7 @@ function emptyHtml() {
   if (state.q.trim() || state.kind) return `<h3>没有匹配的条目</h3><p>换个关键词，或清除筛选再试。</p><button class="btn" type="button" id="btnClear">清除搜索和筛选</button>`;
   if (v.type === 'trash') return `<h3>回收站是空的</h3><p>删除的条目会先放在这里。</p>`;
   if (v.type === 'favorite') return `<h3>还没有收藏</h3><p>在详情里点星标，常用的 prompt 会出现在这里。</p>`;
+  if (v.type === 'archived') return `<h3>归档是空的</h3><p>归档的条目会收在这里，不再出现在收件箱和全部里。</p>`;
   if (v.type === 'inbox') return `<h3>收件箱是空的</h3><p>在下方粘贴文本、链接或截图，抓到的内容会先进入这里。</p><button class="btn primary" type="button" id="btnFocusCap">开始抓取</button>`;
   return `<h3>这里还没有内容</h3><p>在下方抓取栏粘贴文本、链接或截图开始收集。</p><button class="btn primary" type="button" id="btnFocusCap">开始抓取</button>`;
 }
@@ -145,7 +148,7 @@ export function renderList() {
       ${r.favorite ? `<span class="fav" aria-label="已收藏">${icon('star', 'ico-sm')}</span>` : ''}
       <div class="t">${esc(r.title || '(未命名)')}</div>
       <div class="s">${esc(body)}</div>
-      <div class="m"><span class="kind" data-k="${esc(r.kind)}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>${tags}${src}${img}${busy}<span>${timeAgo(r.updated_at)}</span></div></li>`;
+      <div class="m"><span class="kind" data-k="${esc(r.kind)}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>${tags}${src}${img}${busy}<span>${timeAgo(r.created_at || r.updated_at)}</span></div></li>`;
   }).join('');
   ul.setAttribute('role', 'listbox');
   renderBatchBar();
@@ -307,7 +310,7 @@ export function initList() {
   $('#filters').addEventListener('click', (e) => {
     const b = e.target.closest('[data-kind]');
     if (!b) return;
-    if (state.view.type === 'prompt') { state.view.kind = b.dataset.kind || 'other'; } else state.kind = b.dataset.kind;
+    if (state.view.type === 'prompt') { state.view.kind = b.dataset.kind; } else state.kind = b.dataset.kind;
     $('#filters').querySelectorAll('.chip-btn').forEach((x) => x.setAttribute('aria-pressed', x === b));
     placeSeg(true);
     loadList();

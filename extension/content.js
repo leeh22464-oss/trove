@@ -6,6 +6,14 @@
   const HOST = location.hostname;
   if (['127.0.0.1', 'localhost'].includes(HOST)) return; // Catch 自身页不挂浮球
 
+  // 扩展更新/重载后，旧页面里的 content script 上下文会失效；统一包装成可读提示
+  const sendRuntime = (msg) => chrome.runtime.sendMessage(msg).catch((e) => {
+    if (/invalidated|receiving end does not exist|context invalidated/i.test(String(e?.message || e))) {
+      return { error: '扩展上下文已失效，请刷新本页后重试' };
+    }
+    throw e;
+  });
+
   const fab = document.createElement('button');
   fab.id = '__catch-fab';
   fab.title = '保存到 Catch（可拖拽）';
@@ -57,7 +65,7 @@
       document.documentElement.appendChild(stashBar);
       stashBar.querySelector('.__catch-stash-add').onclick = async (e) => {
         e.preventDefault(); e.stopPropagation();
-        const r = await chrome.runtime.sendMessage({ type: 'stashSelection', clip: { text: stashText, url: location.href, title: document.title } });
+        const r = await sendRuntime({ type: 'stashSelection', clip: { text: stashText, url: location.href, title: document.title } });
         toast(r?.error ? '暂存失败：' + r.error : r?.duplicate ? '这段文字已经暂存' : `已暂存，共 ${r.count} 段`);
         removeStashBar();
       };
@@ -121,7 +129,7 @@
       closeMenu();
       if (a === 'open') {
         // 交给后台复用已打开的 Catch 标签页，避免开出一堆重复窗口
-        const r = await chrome.runtime.sendMessage({ type: 'openCatch' }).catch(() => null);
+        const r = await sendRuntime({ type: 'openCatch' }).catch(() => null);
         if (r?.error) toast('打开失败：' + r.error);
         return;
       }
@@ -130,7 +138,7 @@
       if (a === 'sel') {
         const text = sel;
         if (!text) { toast('没有可保存的选区'); return; }
-        const r = await chrome.runtime.sendMessage({ type: 'stashSelection', clip: { text, url: location.href, title: document.title } });
+        const r = await sendRuntime({ type: 'stashSelection', clip: { text, url: location.href, title: document.title } });
         toast(r?.error ? '暂存失败：' + r.error : r?.duplicate ? '这段文字已经暂存' : `已暂存，共 ${r.count} 段`);
         lastSel = '';
         return;
@@ -139,7 +147,7 @@
       try {
         const payload = await buildPayload(a);
         toast(`抓取中…（${payload.images.length} 张图）`);
-        const r = await chrome.runtime.sendMessage({ type: 'capture', payload });
+        const r = await sendRuntime({ type: 'capture', payload });
         toast(r?.error ? '保存失败：' + r.error : (r?.count ? '已保存到 Catch' : '已存在相同内容'));
       } catch (e) {
         console.error('[Catch] 存当前页出错:', e);
@@ -243,11 +251,11 @@
       source_type: 'comments',
     };
     toast(`正在保存 ${useful.length} 条有用评论（共读取 ${comments.length} 条）…`);
-    const r = await chrome.runtime.sendMessage({ type: 'capture', payload });
+    const r = await sendRuntime({ type: 'capture', payload });
     console.log('[Catch] capture 响应:', r);
     // 取 item id：新建的在 r.items[0].id，重复的在 r.duplicate.exact[0].id
     const itemId = r?.items?.[0]?.id || r?.duplicate?.exact?.[0]?.id || null;
-    const openIt = () => { if (itemId) chrome.runtime.sendMessage({ type: 'openCatchItem', itemId }); };
+    const openIt = () => { if (itemId) sendRuntime({ type: 'openCatchItem', itemId }); };
     if (r?.error) toast('保存失败：' + r.error);
     else if (r?.count) {
       toastWithAction(`已保存 ${useful.length} 条评论，AI 总结生成中`, '查看', openIt);
@@ -269,7 +277,7 @@
       // 小红书：读页面状态里当前帖子的完整图片列表（不用翻页，也不会混入背后信息流）
       // 加 3s 超时：background executeScript 偶尔不返回会导致 await 永久卡死
       const note = await Promise.race([
-        chrome.runtime.sendMessage({ type: 'xhsNote', noteId: xhsNoteId() }).catch(() => null),
+        sendRuntime({ type: 'xhsNote', noteId: xhsNoteId() }).catch(() => null),
         new Promise((res) => setTimeout(() => res(null), 3000)),
       ]);
       const root = scope();

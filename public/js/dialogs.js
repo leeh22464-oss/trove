@@ -38,6 +38,7 @@ export async function openSettings() {
       <div class="sec-h">${icon('wand-sparkles', 'ico-sm')}自动处理</div>
       ${check('s_auto_clean', '抓取后自动清洗冗余', s.auto_clean)}
       ${check('s_auto_classify', '抓取后自动 AI 整理（普通内容生成建议标签，评论区生成观点总结）', s.auto_classify)}
+      ${check('s_auto_apply', '抓取后自动写入建议（标签和集合直接落库，不只生成建议）', s.auto_apply_suggestions)}
       ${check('s_auto_ocr', '图片自动识别文字', s.auto_ocr)}
     </div>
 
@@ -70,7 +71,7 @@ export async function openSettings() {
       $$('[data-eye]', d).forEach((b) => { b.onclick = () => { const inp = $('#' + b.dataset.eye, d); const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; b.innerHTML = icon(show ? 'eye-off' : 'eye', 'ico-sm'); }; });
       const collect = () => Object.fromEntries(['llm_base_url', 'llm_model', 'llm_api_key', 'llm_custom_prompt', 'ocr_chain', 'paddle_token', 'paddle_selfhost_url', 'obsidian_vault']
         .map((k) => [k, $('#s_' + k, d).value])
-        .concat(['auto_clean', 'auto_classify', 'auto_ocr'].map((k) => [k, $('#s_' + k, d).checked ? '1' : '0'])));
+        .concat(['auto_clean', 'auto_classify', 'auto_apply_suggestions', 'auto_ocr'].map((k) => [k, $('#s_' + k, d).checked ? '1' : '0'])));
       const run = async (btnId, resId, fn) => {
         const b = $(btnId, d), r = $(resId, d);
         b.disabled = true; r.className = 'status-line'; r.textContent = '测试中…';
@@ -134,67 +135,115 @@ export async function openSettings() {
 }
 
 export function openGuide() {
+  // 图文导览：大图标 + 大标题 + 说明，8 步覆盖全部能力；右侧为功能清单
   const STEPS = [
-    { icon: 'clipboard', t: '抓取', chips: ['文本', '链接', '图片', '聊天记录'], note: '粘贴即存，先存了再说', kbd: 'Ctrl+V', viz: 'cap' },
-    { icon: 'sparkles', t: '清洗', chips: ['去评论尾巴', '去社媒元数据', '去互动数字'], note: '规则去噪，原文永不丢、可一键还原', viz: 'clean' },
-    { icon: 'wand-sparkles', t: '分类', chips: ['建议标签', '建议集合', '判断类型', '生成摘要'], note: 'AI 只出方案，不写任何数据', viz: 'cls' },
-    { icon: 'check', t: '确认', chips: ['逐条微调', '一键应用', '整体撤销'], note: '你点头才落库，随时可回滚', viz: 'ok' },
+    { icon: 'layers', tag: '收集', t: '三栏工作台', d: '导航 / 列表 / 详情三栏，J/K 浏览、Enter 进详情、Ctrl+K 命令面板直达一切。', chips: ['三栏布局', '可拖宽度', '深浅主题'] },
+    { icon: 'message-square', tag: '收集', t: '评论抓取', d: '扩展一键抓取帖子评论：高赞优先、楼中楼展开。几百条评论自动整理成共识 / 分歧 / 经验 / 待核实报告。', chips: ['5 个中文平台', '高赞优先', '楼中楼', '观点报告'] },
+    { icon: 'bar-chart-3', tag: 'AI 加工', t: '长文图解', d: '干货长文自动拆解为结构化信息图，11 种组件按内容选版式，可直接当配图。', chips: ['因果链', '时间线', '矩阵', '流程'] },
+    { icon: 'eraser', tag: 'AI 加工', t: '智能清洗', d: '规则去噪 + raw 永不丢，任何修改都有版本历史可回滚。', chips: ['规则去噪', 'raw 还原', '版本回滚'] },
+    { icon: 'folder', tag: '组织', t: '集合与组织', d: '自定义集合卡片封面归类，标签 / 收藏 / 回收站 / 批量操作一应俱全。', chips: ['集合', '标签', '回收站', '批量'] },
+    { icon: 'keyboard', tag: '检索', t: '命令面板', d: 'Ctrl+K 全局命令：跳转页面、执行操作、按标签 / 集合 / 条目直达。', chips: ['Ctrl+K', '搜索语法', '键盘流'] },
+    { icon: 'settings', tag: '配置', t: '设置', d: 'LLM / OCR / 开关全部可视化配置，.env 也能一键注入。', chips: ['LLM 三要素', 'OCR 降级', 'env 覆盖'] },
+    { icon: 'download', tag: '交付', t: '导入导出', d: 'JSON / Obsidian / prompts.md / Skill zip / PDF / Word 多端导出，本地优先，数据不出门。', chips: ['6 种格式', 'Obsidian 库', '离线可用'] },
   ];
-  const VIZ = {
-    cap: `<div class="gv gv-cap"><div class="gv-box"><div class="gv-line w1"></div><div class="gv-line w2"></div><div class="gv-line w3"></div></div><span class="gv-pill">Ctrl+V</span></div>`,
-    clean: `<div class="gv gv-clean"><div class="gv-row noise"><s>评论 23 · 点赞 1.2k</s></div><div class="gv-row noise"><s>@用户 转发</s></div><div class="gv-row keep">正文保留</div></div>`,
-    cls: `<div class="gv gv-cls"><span class="gv-tag t1">#提示词</span><span class="gv-tag t2">集合 · AI</span><span class="gv-tag t3">prompt</span></div>`,
-    ok: `<div class="gv gv-ok"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M20 6 9 17l-5-5"/></svg></div>`,
-  };
-  const rail = STEPS.map((s, i) => `<button class="guide-dot" type="button" data-step="${i}"><span class="guide-dot-i">${icon(s.icon, 'ico-xs')}</span><span class="guide-dot-t">${s.t}</span></button>`).join('<span class="guide-line"><i></i></span>');
+  // 功能清单：五组行式列表，覆盖全部能力
+  const FEATS = [
+    { g: '收集', items: [
+      ['clipboard', '网页与批量', '粘贴链接自动提取正文，`=====` 批量入库，自动去重'],
+      ['external-link', '扩展', '右键 / 浮球存页面与选区，选区暂存条跨页合并'],
+      ['message-square', '评论抓取', '高赞优先、楼中楼展开，几百条评论一键入库'],
+      ['image', '截图 OCR', '任何位置 Ctrl+V 贴图，三级识别链自动提字'],
+      ['languages', '聊天记录', 'ChatGPT / Claude 导出导入，自动挑出 prompt'],
+    ]},
+    { g: 'AI 加工', items: [
+      ['eraser', '智能清洗', '规则去噪，raw 原文永不丢，可一键还原'],
+      ['bar-chart-3', '长文图解', '11 种结构化组件按内容选版式，生成信息图'],
+      ['wand-sparkles', '智能插图', '视觉模型圈出配图信息区，裁切插回正文'],
+      ['layers', '分类方案', 'AI 只出方案不写数据，逐条确认才落库'],
+      ['tag', '标签治理', '嵌套标签、别名合并、审批队列防爆炸'],
+    ]},
+    { g: '组织', items: [
+      ['folder', '集合', '自定义文件夹归类，卡片封面视图'],
+      ['star', '收藏归档', '状态流转 + 回收站，误删可恢复'],
+      ['history', '版本历史', '每次改动自动快照，任意版本一键回滚'],
+      ['merge', '条目合并', '多条内容合并为一条，正文图片自动拼接'],
+      ['check', '批量操作', '勾选多条批量打标 / 归档 / 删除'],
+    ]},
+    { g: '检索', items: [
+      ['search', '智能搜索', 'tag: kind: source: "短语" -排除 全语法'],
+      ['keyboard', '命令面板', 'Ctrl+K 全局直达页面 / 操作 / 条目'],
+    ]},
+    { g: '导出', items: [
+      ['download', '多端导出', 'JSON / Obsidian / prompts.md / Skill / PDF / Word'],
+      ['shield-check', '本地优先', 'SQLite 单库存本机，离线可用，数据不出门'],
+    ]},
+  ];
+  const featsHtml = FEATS.map((f) => `<section class="guide-fgroup"><h3 class="guide-flab">${f.g}</h3><ul class="guide-frows">${f.items.map(([ic, t, d]) => `<li><span class="guide-fic">${icon(ic, 'ico-sm')}</span><b>${t}</b><span class="guide-fd">${d}</span></li>`).join('')}</ul></section>`).join('');
+  const dots = STEPS.map((s, i) => `<button class="gt-dot" type="button" data-step="${i}" aria-label="${s.t}"></button>`).join('');
   openDialog({
     title: '指北', wide: true, cls: 'guide-dlg',
-    body: `<div class="guide-wrap">
-      <div class="guide-hero"><div class="guide-hero-a">${icon('sparkles', 'ico-md')}</div><div class="guide-hero-x"><b>先存了再说</b><span>AI 帮你清洗 · 分类 · 沉淀</span></div><button class="guide-play" type="button" data-play aria-label="暂停/播放">${icon('pause', 'ico-xs')}</button></div>
-      <div class="guide-rail">${rail}</div>
-      <div class="guide-stage" data-stage></div>
-      <div class="guide-prog"><i></i></div>
-      <div class="guide-kbd-row">
-        <span class="guide-kbd-lab">快捷</span>
-        <div class="guide-kbd-group"><kbd>j</kbd><kbd>k</kbd><span>切换</span></div>
-        <div class="guide-kbd-group"><kbd>/</kbd><span>搜索</span></div>
-        <div class="guide-kbd-group"><kbd>c</kbd><span>复制</span></div>
-        <div class="guide-kbd-group"><kbd>s</kbd><span>收藏</span></div>
-        <div class="guide-kbd-group"><kbd>Ctrl+V</kbd><span>粘贴</span></div>
+    body: `<div class="guide-tabs seg-mini" role="tablist">
+      <button type="button" class="on" data-tab="flow">功能导览</button>
+      <button type="button" data-tab="feats">功能清单</button>
+    </div>
+    <div class="guide-pane" data-pane="flow">
+      <div class="guide-tour">
+        <div class="gt-hero">
+          <span class="gt-index" aria-hidden="true"></span>
+          <div class="gt-main">
+            <span class="gt-big"></span>
+            <div class="gt-kicker"><span class="gt-tag"></span></div>
+            <h3 class="gt-title"></h3>
+            <p class="gt-desc"></p>
+            <div class="gt-chips"></div>
+          </div>
+        </div>
       </div>
-    </div>`,
+      <div class="gt-nav">
+        <button class="gt-arrow" type="button" data-prev aria-label="上一步">${icon('chevron-left', 'ico-sm')}</button>
+        <div class="gt-dots">${dots}</div>
+        <span class="gt-count"></span>
+        <button class="gt-arrow" type="button" data-next aria-label="下一步">${icon('chevron-right', 'ico-sm')}</button>
+      </div>
+    </div>
+    <div class="guide-pane" data-pane="feats" hidden><div class="guide-feats">${featsHtml}</div></div>`,
     foot: `<button class="btn primary" type="button" data-close>开始使用</button>`,
     onMount: (d) => {
-      const stage = $('[data-stage]', d);
-      const dots = [...d.querySelectorAll('.guide-dot')];
-      const prog = $('.guide-prog i', d);
-      const playBtn = $('[data-play]', d);
+      const tour = $('.guide-tour', d);
+      const dotsEl = [...d.querySelectorAll('.gt-dot')];
+      const count = $('.gt-count', d);
       let cur = 0, timer = null, paused = false;
-      const DUR = 3000;
+      const DUR = 4500;
       const draw = (i) => {
-        cur = i;
-        const s = STEPS[i];
-        stage.innerHTML = `<div class="guide-stage-in">
-          <div class="guide-stage-ico">${icon(s.icon, 'ico-xl')}</div>
-          <div class="guide-stage-main">
-            <div class="guide-stage-t">${s.t}<span class="guide-stage-step">${i + 1}/${STEPS.length}</span></div>
-            <div class="guide-chips">${s.chips.map((c) => `<span class="guide-chip">${c}</span>`).join('')}</div>
-            <div class="guide-stage-note">${s.note}${s.kbd ? ` <kbd>${s.kbd}</kbd>` : ''}</div>
-          </div>
-          <div class="guide-stage-viz">${VIZ[s.viz]}</div>
-        </div>`;
-        dots.forEach((b, k) => b.classList.toggle('on', k === i));
-        prog.style.animation = 'none'; void prog.offsetWidth;
-        if (!paused) prog.style.animation = `guideProg ${DUR}ms linear forwards`;
+        cur = (i + STEPS.length) % STEPS.length;
+        const s = STEPS[cur];
+        $('.gt-index', tour).textContent = String(cur + 1).padStart(2, '0');
+        $('.gt-tag', tour).textContent = `${s.tag} · ${String(cur + 1).padStart(2, '0')}`;
+        const big = $('.gt-big', tour);
+        big.innerHTML = icon(s.icon, 'ico-xl');
+        big.style.animation = 'none'; void big.offsetWidth; big.style.animation = '';
+        $('.gt-title', tour).textContent = s.t;
+        $('.gt-desc', tour).textContent = s.d;
+        $('.gt-chips', tour).innerHTML = s.chips.map((c) => `<span class="gt-chip">${c}</span>`).join('');
+        dotsEl.forEach((b, k) => b.classList.toggle('on', k === cur));
+        count.textContent = `${String(cur + 1).padStart(2, '0')} / ${String(STEPS.length).padStart(2, '0')}`;
       };
-      const tick = () => draw((cur + 1) % STEPS.length);
+      const tick = () => draw(cur + 1);
       const start = () => { clearInterval(timer); timer = setInterval(tick, DUR); };
-      const pause = () => { paused = true; clearInterval(timer); prog.style.animationPlayState = 'paused'; playBtn.innerHTML = icon('play', 'ico-xs'); };
-      const resume = () => { paused = false; playBtn.innerHTML = icon('pause', 'ico-xs'); draw(cur); start(); };
-      dots.forEach((b) => b.addEventListener('click', () => { const i = Number(b.dataset.step); draw(i); if (!paused) start(); }));
-      playBtn.addEventListener('click', () => (paused ? resume() : pause()));
-      d.querySelector('.guide-wrap').addEventListener('pointerenter', () => { clearInterval(timer); prog.style.animationPlayState = 'paused'; });
-      d.querySelector('.guide-wrap').addEventListener('pointerleave', () => { if (!paused) { prog.style.animationPlayState = 'running'; start(); } });
+      const pause = () => { paused = true; clearInterval(timer); };
+      const manual = (i) => { draw(i); if (!paused) start(); };
+      dotsEl.forEach((b) => b.addEventListener('click', () => manual(Number(b.dataset.step))));
+      $('[data-prev]', d).addEventListener('click', () => manual(cur - 1));
+      $('[data-next]', d).addEventListener('click', () => manual(cur + 1));
+      d.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
+        d.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
+        const tab = b.dataset.tab;
+        $$('[data-pane]', d).forEach((p) => { p.hidden = p.dataset.pane !== tab; });
+        if (tab === 'feats') pause(); else if (!paused) start();
+      }));
+      const wrap = $('.guide-tour', d).parentElement;
+      wrap.addEventListener('pointerenter', () => { clearInterval(timer); });
+      wrap.addEventListener('pointerleave', () => { if (!paused) start(); });
       d._ft = () => clearInterval(timer);
       draw(0); start();
     },

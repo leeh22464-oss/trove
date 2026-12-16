@@ -342,13 +342,91 @@ function openDiagram(assetId, title = '') {
     <div class="dg-bar">
       <span class="dg-title">${esc(title || '图解')}</span>
       <span class="dg-spacer"></span>
-      <a class="btn sm ghost" href="/api/assets/${assetId}/file" target="_blank" rel="noopener">${icon('external-link', 'ico-sm')}新窗口打开</a>
+      <button type="button" class="btn sm ghost dg-edit" data-edit="0">${icon('pencil', 'ico-sm')}编辑</button>
+      <button type="button" class="btn sm primary dg-save" hidden>${icon('save', 'ico-sm')}保存</button>
+      <a class="btn sm ghost dg-open" href="/api/assets/${assetId}/file" target="_blank" rel="noopener">${icon('external-link', 'ico-sm')}新窗口打开</a>
       <button type="button" class="v-x" aria-label="关闭">${icon('x')}</button>
     </div>
-    <iframe class="dg-frame" src="/api/assets/${assetId}/file" title="图解"></iframe>`;
-  const close = () => { document.removeEventListener('keydown', onKey, true); ov.remove(); };
+    <iframe class="dg-frame" sandbox="allow-same-origin" src="/api/assets/${assetId}/file" title="图解"></iframe>`;
+  const frame = ov.querySelector('.dg-frame');
+  const edit = ov.querySelector('.dg-edit');
+  const save = ov.querySelector('.dg-save');
+  let editingDiagram = false, dirty = false;
+  edit.disabled = true;
+  const markDirty = () => { dirty = true; save.hidden = false; save.textContent = '保存修改'; };
+  const blocks = '.section, .overview, .section > :is(.stats,.flow,.tl,.chain,.matrix,.loop,.hub,.pyramid,.grid2,.cluster,.vs-grid,.nest,.panel,.foot,.donut-wrap), .takeaway, .overview-node, .feature, .vs-card, .tl-item, .stat';
+  const setEditing = (on) => {
+    const doc = frame.contentDocument;
+    if (!doc?.body) return;
+    editingDiagram = on;
+    doc.querySelectorAll('.wrap, .wrap *').forEach((el) => {
+      if (el.closest('svg') || el.matches('.dg-delete')) return;
+      if (!on) el.removeAttribute('contenteditable');
+      else if ([...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) el.contentEditable = 'plaintext-only';
+    });
+    doc.documentElement.classList.toggle('dg-editing', on);
+    edit.dataset.edit = on ? '1' : '0';
+    edit.innerHTML = on ? `${icon('eye', 'ico-sm')}预览` : `${icon('pencil', 'ico-sm')}编辑`;
+    save.hidden = !on && !dirty;
+    if (on) {
+      doc.querySelectorAll(blocks).forEach((el) => {
+        if (el.querySelector(':scope > .dg-delete')) return;
+        const b = doc.createElement('button');
+        b.className = 'dg-delete'; b.type = 'button'; b.contentEditable = 'false';
+        b.textContent = el.matches('.section,.overview') ? '删除区块' : '删除组件';
+        el.append(b);
+      });
+      doc.addEventListener('click', onDelete);
+    } else {
+      doc.querySelectorAll('.dg-delete').forEach((b) => b.remove());
+      doc.removeEventListener('click', onDelete);
+    }
+  };
+  const onDelete = (e) => {
+    const b = e.target.closest?.('.dg-delete');
+    if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    const target = b.parentElement;
+    if (!target.matches(blocks) || !window.confirm(`确定${b.textContent}？保存前可关闭图解放弃修改。`)) return;
+    target.remove();
+    markDirty();
+  };
+  edit.onclick = () => setEditing(!editingDiagram);
+  save.onclick = async () => {
+    try {
+      const doc = frame.contentDocument;
+      setEditing(false);
+      const copy = doc.documentElement.cloneNode(true);
+      copy.querySelectorAll('style').forEach((s) => { if (s.textContent.includes('.dg-delete')) s.remove(); });
+      copy.querySelectorAll('[contenteditable]').forEach((el) => el.removeAttribute('contenteditable'));
+      const html = '<!DOCTYPE html>\n' + copy.outerHTML;
+      edit.disabled = save.disabled = true;
+      await put(`/api/assets/${assetId}/file`, { html });
+      dirty = false;
+      save.hidden = true;
+      toast('图解已保存');
+    } catch (e) { setEditing(true); toast(e.message || '图解保存失败', { error: true }); }
+    finally { edit.disabled = save.disabled = false; }
+  };
+  const close = () => {
+    if (save.disabled || (dirty && !window.confirm('还有未保存的修改，放弃并关闭？'))) return;
+    document.removeEventListener('keydown', onKey, true); ov.remove();
+  };
   const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   ov.querySelector('.v-x').onclick = close;
+  frame.addEventListener('load', () => {
+    const doc = frame.contentDocument;
+    if (!doc?.querySelector('.wrap')) return toast('图解加载失败，请重新打开', { error:true });
+    edit.disabled = false;
+    doc.addEventListener('keydown', onKey, true);
+    doc.addEventListener('input', markDirty);
+    doc.head.insertAdjacentHTML('beforeend', `<style>
+      .dg-editing [contenteditable="plaintext-only"] { outline:1px dashed #73904380; outline-offset:2px; cursor:text; }
+      .dg-editing [contenteditable="plaintext-only"]:focus { outline:2px solid #60910b; }
+      .dg-editing :is(${blocks}) { position:relative; margin-top:38px; }
+      .dg-editing .dg-delete { position:absolute; right:0; top:-30px; z-index:10; border:1px solid #ddd; border-radius:99px; background:white; color:#703423; padding:4px 9px; font:12px system-ui; cursor:pointer; }
+    </style>`);
+  });
   document.addEventListener('keydown', onKey, true);
   document.body.append(ov);
 }

@@ -355,20 +355,35 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
     const onlyUntagged = req.body?.onlyUntagged !== false;
     const regenerate = req.body?.regenerate === true; // 重跑 LLM 覆盖旧建议（洗掉旧泛标签）
     const rows = theDb.prepare(`
-      SELECT i.id, i.content, i.ai_notes, i.props_json FROM items i
+      SELECT i.id, i.title, i.content, i.ai_notes, i.props_json FROM items i
       WHERE i.status!='trash' ${onlyUntagged ? 'AND NOT EXISTS(SELECT 1 FROM item_tags it WHERE it.item_id=i.id)' : ''}
     `).all();
     const tagIdOf = (name) => {
       const t = tags.resolve(name);
       return t ? { id: t.id, isNew: false } : { id: tags.create(name, { status: 'active' }).id, isNew: true };
     };
+    const rowState = new Map(theDb.prepare('SELECT id,status FROM items WHERE status!=\'trash\'').all().map((x) => [x.id, x.status]));
     const collections = theDb.prepare('SELECT id,name,parent_id FROM collections').all();
     const done = [];
-    for (const r of rows) {
+    const failed = [];
+    const skipped = [];
+    const classifyError = (error) => {
+      const s = String(error || '');
+      if (/402|insufficient_balance/i.test(s)) return { code: 'insufficient_balance', label: 'AI 服务余额不足', detail: '请检查 LLM 服务商账户余额或更换 API Key。' };
+      if (/401|403|invalid api key|unauthorized|forbidden/i.test(s)) return { code: 'auth', label: 'API Key 无效或没有权限', detail: '请检查设置里的 Base URL、模型名和 API Key。' };
+      if (/429|rate.?limit/i.test(s)) return { code: 'rate_limit', label: 'AI 服务限流', detail: '请求过快或服务繁忙，稍后重试。' };
+      if (/timeout|timed out|etimedout/i.test(s)) return { code: 'timeout', label: 'AI 请求超时', detail: '网络或服务响应过慢，稍后重试。' };
+      if (/fetch failed|enotfound|econnrefused|econnreset|network/i.test(s)) return { code: 'network', label: '网络连接失败', detail: '无法连接 AI 服务，请检查网络、代理或重启 Catch。' };
+      if (/json/i.test(s)) return { code: 'bad_json', label: 'AI 返回格式异常', detail: '模型没有按要求返回 JSON，稍后重试或更换模型。' };
+      return { code: 'unknown', label: 'AI 调用失败', detail: s.slice(0, 240) || '未知错误' };
+    };
+    const processRow = async (r) => {
       let notes = {};
       try { notes = JSON.parse(r.ai_notes || '{}'); } catch { /* 忽略坏 JSON */ }
       let suggested = Array.isArray(notes.suggested_tags) ? notes.suggested_tags.filter(Boolean) : [];
       let hint = null;
+      let promptCat = null;
+      let error = '';
       // 重新生成：调 LLM 出最新建议并回写 ai_notes，洗掉旧泛标签
       if (regenerate) {
         try {
@@ -382,15 +397,30 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
           });
           suggested = Array.isArray(parsed?.tags) ? parsed.tags.filter(Boolean) : [];
           hint = parsed?.collection_hint || null;
+          promptCat = parsed?.prompt_category || null;
           notes.suggested_tags = suggested;
           theDb.prepare('UPDATE items SET ai_notes=? WHERE id=?').run(JSON.stringify(notes), r.id);
-        } catch { /* LLM 失败就用旧建议 */ }
+        } catch (e) {
+          error = String(e.message || e).slice(0, 240);
+        }
       }
       // 过滤垃圾/泛标签，复用 plans 的规则
       suggested = plans.cleanTags(suggested);
-      if (!suggested.length) continue;
+      if (error) {
+        const err = classifyError(error);
+        failed.push({ id: r.id, title: r.title || '(未命名)', error: err.detail, code: err.code, label: err.label });
+        return;
+      }
+      if (!suggested.length && !hint) {
+        skipped.push({ id: r.id, title: r.title || '(未命名)', reason: 'AI 没有给出可用标签或集合' });
+        return;
+      }
       const props = (() => { try { return JSON.parse(r.props_json || '{}'); } catch { return {}; } })();
+      if (promptCat) { props.prompt_cat = promptCat; theDb.prepare('UPDATE items SET props_json=? WHERE id=?').run(JSON.stringify(props), r.id); }
       theStore.snapshot(r.id, 'batch_tag');
+      if (regenerate && rowState.get(r.id) === 'inbox') {
+        theDb.prepare("UPDATE items SET status='curated', updated_at=datetime('now') WHERE id=?").run(r.id);
+      }
       // regenerate 时先清掉 AI 之前打的旧标签（保留 user 手打的），避免新旧泛标签堆叠
       if (regenerate) theDb.prepare("DELETE FROM item_tags WHERE item_id=? AND source='ai'").run(r.id);
       for (const name of suggested) {
@@ -412,9 +442,26 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
         if (parentId) theDb.prepare('INSERT INTO collection_items(collection_id,item_id) VALUES(?,?) ON CONFLICT DO NOTHING').run(parentId, r.id);
       }
       done.push(r.id);
-    }
+    };
+    const workers = Array.from({ length: Math.min(3, rows.length) }, async () => {
+      while (rows.length) {
+        const r = rows.shift();
+        if (r) await processRow(r);
+      }
+    });
+    await Promise.all(workers);
     if (done.length) emit('items', { count: done.length });
-    return { ok: true, count: done.length, ids: done };
+    const failureSummary = Object.groupBy ? Object.groupBy(failed, (x) => x.code) : {};
+    return {
+      ok: true,
+      count: done.length,
+      failed: failed.length,
+      skipped: skipped.length,
+      failures: failed.slice(0, 20),
+      skipped_items: skipped.slice(0, 20),
+      failure_summary: Object.fromEntries(Object.entries(failureSummary).map(([k, v]) => [k, v.length])),
+      ids: done,
+    };
   });
   app.get('/api/classify/plans/:id', async (req) => plans.view(req.params.id));
   app.patch('/api/classify/plans/:id', async (req) => plans.patch(req.params.id, req.body || {}));
@@ -853,10 +900,30 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
     // LLM 生成的 HTML 不可全信：禁脚本+禁联网，只允许内联样式，防 XSS/数据外泄
     if (a.mime === 'text/html') {
       reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:");
+      if (a.kind === 'diagram') {
+        const { loadDesignCss } = await import('./diagram.js');
+        const css = loadDesignCss();
+        const html = fs.readFileSync(p, 'utf8');
+        reply.header('Cache-Control', 'no-store');
+        return reply.send(css ? html.replace(/<style>\s*\*\s*\{[^}]*box-sizing:\s*border-box;[^}]*\}[\s\S]*?<\/style>/i, () => `<style>\n${css}\n</style>`) : html);
+      }
     }
     return reply.send(fs.readFileSync(p));
   });
 
+  app.put('/api/assets/:id/file', async (req, reply) => {
+    const a = theDb.prepare("SELECT * FROM assets WHERE id=? AND kind='diagram'").get(Number(req.params.id));
+    if (!a || !a.path) return reply.code(404).send({ error: '图解不存在' });
+    const html = String(req.body?.html || '');
+    if (html.length < 800 || html.length > 2 * 1024 * 1024) return reply.code(400).send({ error: '图解内容长度无效' });
+    if (/<script\b/i.test(html) || /<iframe\b/i.test(html)) return reply.code(400).send({ error: '图解不能包含脚本或嵌套页面' });
+    const crypto = await import('node:crypto');
+    const sha = crypto.createHash('sha256').update(html).digest('hex');
+    const p = path.join(ASSETS_DIR, path.basename(a.path));
+    fs.writeFileSync(p, html, 'utf8');
+    theDb.prepare('UPDATE assets SET sha256=? WHERE id=?').run(sha, a.id);
+    return { ok: true, assetId: a.id, message: '图解已保存' };
+  });
   app.delete('/api/assets/:id', async (req, reply) => {
     const a = theDb.prepare('SELECT * FROM assets WHERE id=?').get(Number(req.params.id));
     if (!a) return reply.code(404).send();

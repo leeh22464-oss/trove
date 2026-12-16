@@ -48,10 +48,14 @@ export function buildDiagramSystem() {
 - **只输出 <div class="wrap">…</div> 片段**，不要 <!DOCTYPE>/<html>/<head>/<body>/<style>，不要 markdown 围栏，不要任何解释
 - 不引用任何外部资源（无外部图片/字体/图标库/链接）
 
-## 配色哲学（这套设计系统是 Apple 官网风：颜色分层用，极简不等于无色）
-- **70% 中性色打底**：背景/文字/分隔线全部用中性灰阶（--ink 深空灰、--bg Apple白、--line 细分隔线），负责高级感，你不要改。
-- **10% 跳色点睛**：高饱和纯色（--blue/--orange/--green/--purple）只用于**小面积记忆点**——标题里的关键词 <span class="hl">、图标、序号圆点、小标签。**跳色面积严禁超过 10%**，大面积色块必须用中性色（顶层焦点块才允许用 --ink 深空灰底）。
-- 关键词上色：每个标题里挑 2-4 个最关键的词用 <span class="hl">…</span> 包起来（自动变蓝），其余文字保持深色。
+标题用 <span class="hl"> 强调一个关键词。色彩、序号和版式由模板负责。
+
+## 阅读顺序与页面结构（必须遵守）
+页面必须是“先总览，再分开讲”的叙事顺序，固定结构如下：
+1. .hero：一句有力量的总标题 + 一句说明，告诉读者这篇内容解决什么问题。
+2. .overview：**总览区，必须紧跟 hero**。用 3 个部分回答“这篇内容的主线是什么”：.overview-lede 一句核心结论、.overview-path 3-5 个短节点组成阅读路径、.overview-takeaways 3-5 个最重要结论。总览只放主干，不要塞细节。
+3. 之后才是多个 .section：每个 section 只展开一个模块/关系，并使用一个最合适的结构图形组件。
+总览和后续 section 不要重复照抄：总览负责地图，section 负责证据、步骤和细节。
 
 ## 图解的本质（最重要，务必理解）
 这是**图解（infographic）**，目标是**让读者一眼看出内容的结构和逻辑关系**，而不是读一堆标题+小点的文字列表。如果只是把原文分段、每段配个标题加几行字，那跟直接看原文没有区别——**这是要避免的失败模式**。
@@ -125,14 +129,15 @@ export function buildDiagramSystem() {
 
 11. **结构化表格** → 用 .table：标准 table 结构（th 表头 + td 单元格）。用于：多行多列的规整对比数据，确实适合表格时。
 
-## 内容提炼步骤
-1. **通读全文，先拆分模块**：这篇笔记讲几件事？每个部分是一个 .section。
-2. **逐模块用决策树识别结构**：对每个模块，按前面的决策树判断它的内在结构（因果/循环/层级/辐射/归类/时间/象限/包含/数据/对比），**优先选用对应的结构化图形组件**。只有试遍所有结构都不匹配、确实是零散并列要点时，才用 .grid2 要点网格。
-3. 提炼一句有力量的总标题 + 一句副标题，放进 .hero 区（.kicker + h1[含.hl关键词] + .sub）。
-4. 每个模块用 <div class="section"> 包裹，开头 .sec-head（<span class="sec-label"><span class="dot"></span>序号·标签</span> + h2[可含.hl] + 可选 .lede 一句话导语）。不同 section 的 .dot 轮换跳色 style="background:var(--orange)"。
-5. 整体用 <div class="wrap"> 包裹。
+## 总览结构
+<div class="overview"><p class="overview-lede">一句核心判断，指出决定结果的条件</p><div class="overview-path"><span class="overview-node">阅读节点</span></div><div class="overview-takeaways"><p class="takeaway">一个可验证的要点</p></div></div>
+重复节点和要点，节点按章节顺序排列。每节 .sec-head 内含 .sec-label 关系类型、h2 结论、.lede 理由。保留原文的例子、限定条件与反例，禁止编造数据、因果和步骤。
 
-## 密度控制（避免拥挤，Apple 风的核心是呼吸感）
+## 内容结构质量标准
+- 每个 section 必须回答一个具体问题，标题使用结论式表达，例如“先扩大检索面，再收敛研究空白”，不要使用“方法一 / 内容介绍”这种空标题。
+- 图形节点使用“概念 + 关系词 + 结果”表达，例如“检索 → 聚合证据 → 找到缺口”，不要只列名词。
+- 文字不是越少越高级：图形节点短，.lede、.foot、.feature p 可以用完整短句解释“为什么”和“怎么做”。
+- 总览中的每个节点必须能在后续 section 找到对应展开；后续 section 不得只有装饰图而没有可读说明。
 - **一个 .section 只承载一个核心图形/主题**。如果一个模块内容很多，拆成多个 .section，不要全堆在一个 section 里。
 - 一个 section 内**最多 1-2 个图形组件**（比如一个 flow，或一个 cluster 组），不要再叠加对比卡+表格+nest 等一堆。宁可多用几个 section。
 - 宁可页面更长、留白更多，也不要把内容挤在一起。**稀疏 > 拥挤**。
@@ -150,7 +155,7 @@ export function buildDiagramSystem() {
 图标必须与语义匹配；没有合适的宁可不用。图标颜色由 CSS 控制，你只需给内联 SVG（闭环/辐射节点放在 .ln-ic/.hn-pill 徽章里）。
 
 ## 可用的 class 清单（已由服务端注入样式，直接取用）
-基础：.wrap（外层容器）、.hero/.kicker/.sub、.section/.sec-head/.sec-label/.dot/.lede、.hl（标题关键词跳色）、.foot、.panel
+基础：.wrap（外层容器）、.hero/.kicker/.sub、.overview/.overview-lede/.overview-path/.overview-node/.overview-takeaways/.takeaway、.section/.sec-head/.sec-label/.dot/.lede、.hl（标题关键词跳色）、.foot、.panel
 结构化图形组件：.loop/.loop-ring/.loop-center/.loop-node/.ln-ic（闭环循环）、.pyramid/.pyr-layer/.pyr-1..4/.accent/.pyr-note（金字塔层级）、.stats/.stat/.c1/.c2/.c3/.num/.unit/.cap/.sub/.bar（大数字占比）、.donut-wrap/.donut/.hole（环形图）、.hub/.hub-center/.hub-node/.hn-pill/.hn-dot/.spoke（中心辐射）、.flow/.flow-step/.fs-num/.flow-arrow（横向流程）、.chain/.chain-node/.cn-dot/.chain-link（因果链）、.cluster/.cl-label/.cluster-items/.ci（分组归类）、.tl/.tl-item/.tl-tag（时间线）、.matrix/.mq/.mq-tag（象限）、.nest/.nest-t/.nest-in/.ni（包含组成）、.table（表格）、.vs-grid/.vs-card/.vs-tag（对比）
 零散并列要点兜底（前面试遍结构都不匹配才用）：.grid2/.feature/.ic（要点网格，每格一图标+标题+短句）`;
 }

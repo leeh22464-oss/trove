@@ -233,15 +233,19 @@ Catch 有三个 UI 表面，**共享同一套设计基因**（Apple 风中性灰
 - toast 内按钮：accent 绿底（"查看"类操作入口）
 - 层级 z-index 90
 
-### 4.7 弹窗 `.dlg`（原生 `<dialog>`）
+### 4.7 弹窗 `.dlg`（原生 `<dialog>`）——统一集合浮层风格
 
-- 宽 `min(680px, 94vw)`，高 `max-height 88dvh`，圆角 `r-xl`(20px)
-- 玻璃拟态：glass-bg-strong + blur + glass-line + z3
+- **所有弹窗统一为深色玻璃浮层**（原 colsheet 特例已推广为全局默认）：
+  - 表面 `rgba(12,16,8,.55)` + `blur(16px) saturate(1.2)`，边框 `rgba(255,255,255,.1)`，圆角 `r-xl`，阴影 `0 24px 80px -20px rgba(0,0,0,.5)`
+  - `::backdrop`：`rgba(8,10,6,.62)` 实色遮罩（不模糊），fade .3s
+  - **液态金属 WebGL 背景**：`openDialog` 自动 `chromeBgHold()`（lib.js 单例，liquidChrome 绿色 `#9ecb6a`），透过半透明表面显示；close 事件异步派发，drop 前 setTimeout 校验 `dlg.open` 防 close→open 连发误拆
+  - **深色语义**：`openDialog` 给元素加 `wa-dark` 类，内部所有 `--c-*` token 自动取深色值，内容组件零适配（`.wa-dark .field.check input` 等既有用法印证此模式）
+  - `color-scheme: dark`：原生表单控件/滚动条跟随深色
+- 宽 `min(680px, 94vw)`，高 `max-height 88dvh`
 - 进场 `morph`：scale(.88)+translateY(18px)+blur(6px) → 清晰，`.45s spring`，transform-origin 50% 40%
-- `::backdrop`：scrim + blur(8px) + fade
-- 结构：`.dlg-head`(17px/700 标题) → `.dlg-body`(滚动区) → `.dlg-foot`(fill 底操作区，右对齐按钮)
+- 结构：`.dlg-head`(17px/700 标题 `#e8f5d8`，头部按钮白色玻璃态 `rgba(255,255,255,.13)`，primary/danger 除外) → `.dlg-body`(滚动区，白色半透明滚动条) → `.dlg-foot`(`rgba(255,255,255,.05)` 底 + 白色发丝线)
 - `.dlg.compact`：小弹窗 340px 宽、15px 标题、紧凑 padding——内容少时避免大留白
-- `.dlg.colsheet`：**特例**——集合视图 1100px 宽、深色液态金属背景 `rgba(12,16,8,.55)` + WebGL 故障终端背景（`faultyTerminal.js`/`liquidChrome.js`），头部按钮反色玻璃态
+- `.dlg.colsheet`：集合视图 1100px 宽、`overflow:visible`（卡片 hover 浮起需要），其余样式已并入全局 `.dlg`
 - `.dlg.pal`：命令面板 600px，56px 高输入行 + 52dvh 列表 + 底部快捷键提示条
 
 ### 4.8 表单 `.field`
@@ -312,14 +316,23 @@ Catch 有三个 UI 表面，**共享同一套设计基因**（Apple 风中性灰
 - `.io-btns` 导入导出按钮组；`.cand-list` 候选列表（行 hover fill-hover，底 .5px 线）；`.filepick` 文件选择行
 - `.colhead`：集合视图头部（20px 图标底 + 名称 + 计数）
 
-### 4.17 指北/新手引导 `.guide-*`
+### 4.17 指北/功能导览 `.guide-*` / `.gt-*`
 
-- `.guide-hero`：accent 12% 渐变 hero 条 + sheen 扫光动画（4.5s）+ logo 浮动 bob 动画
-- `.guide-rail`：步骤圆点导航（on 态 accent 绿底）+ 箭头连线
-- `.guide-stage`：演示舞台卡（min-height 132px），`.guide-stage-in` spring 入场
-- `.gv-*`：四个微型 CSS 动画演示（打字/划掉噪声/标签点亮/对勾描绘），纯 CSS 无 JS
-- `.guide-chip`：步骤标签逐个 spring 弹入（递增 delay）
-- `.guide-prog`：2px 进度条 scaleX 动画
+- `.dlg.guide-dlg`：导览弹窗 `min(1280px,96vw)`、`max-height:92dvh`
+- `.guide-tabs`：seg-mini 分页签「功能导览 / 功能清单」
+- `.guide-tour`：导览舞台，居中单列（min-height 400px）
+  - `.gt-big`：76px 圆角色块（accent 14% 底 + 38px accent 图标 + z1），切步时 spring 重播
+  - `.gt-kicker`：12px/700/.1em accent 组标（`收集 · 01`）
+  - `.gt-title`：32px/800/-0.02em 大标题（≤640px 降 24px）
+  - `.gt-desc`：15px/1.75 次级色说明
+  - `.gt-chip`：12.5px/600 pill 标签，spring 递增弹入
+  - `.gt-nav`：底部导航（30px 圆形箭头 + `.gt-dot` 拉伸进度圆点 + `.gt-count` 计数 `01 / 08`）
+  - `.guide-prog`：2px 进度条 scaleX，4.5s/步自动轮播，hover 暂停
+- `.guide-feats`：功能清单行式列表（独立 pane，无卡片边框堆叠）
+  - `.guide-fgroup`：分组标签列 + 行列表（收集/AI 加工/组织/检索/导出）
+  - `.guide-flab`：12px/700/.08em 字距分组名
+  - `.guide-frows li`：40px 行高、accent 图标 + 80px 名称（13.5px）+ 弱色描述（13px），行间 .5px 发丝线
+  - 窄屏（≤640px）：分组标签独占一行，名称不定宽
 
 ### 4.18 计划审核页 `.plan`
 
@@ -357,7 +370,7 @@ Catch 有三个 UI 表面，**共享同一套设计基因**（Apple 风中性灰
 ## 6. 色彩使用规则（硬性）
 
 1. **组件 CSS 只用语义变量**（`var(--c-*)`），禁止写死 hex——深浅主题自动适配
-2. 例外：`.colcard`（实体卡片隐喻）、`.ctx-menu`（深色场景）、`.viewer`（全屏遮罩）、`.colsheet`（液态金属特例）允许局部固定色
+2. 例外：`.colcard`（实体卡片隐喻）、`.ctx-menu`（深色场景）、`.viewer`（全屏遮罩）、`.dlg`（统一深色玻璃浮层 + 液态金属背景，内部 token 由 `wa-dark` 类接管）允许局部固定色
 3. 透明度混合一律 `color-mix(in oklab/srgb, ...)`，不用 `rgba` 硬编码（既有 rgba 代码是历史遗留，新代码用 color-mix）
 4. 绿色强调面积 <10%；大面积色块必须中性灰
 5. 状态色语义固定：绿=成功/主操作、红=错误/危险、黄=警告/收藏、蓝=仅环境光装饰（不用作 UI 强调）

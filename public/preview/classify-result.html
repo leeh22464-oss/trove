@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>分类结果预览</title>
+  <link rel="stylesheet" href="../vendor/webawesome/styles/themes/default.css">
+  <link rel="stylesheet" href="../css/tokens.css">
+  <link rel="stylesheet" href="../css/app.css">
+  <style>
+    body { margin: 0; min-height: 100vh; background: var(--c-bg); color: var(--c-text); font-family: var(--wa-font-family-body); }
+    .preview-wrap { max-width: 960px; margin: 0 auto; padding: 48px 24px 80px; }
+    .preview-title { margin: 0 0 24px; font-size: 28px; font-weight: 650; letter-spacing: -.03em; }
+    .preview-note { margin: 0 0 32px; color: var(--c-text-3); font-size: 14px; }
+    .section-label { margin: 32px 0 12px; font-size: 12px; color: var(--c-text-3); font-family: var(--wa-font-family-code); text-transform: uppercase; letter-spacing: .1em; }
+  </style>
+</head>
+<body class="wa-light">
+  <main class="preview-wrap">
+    <h1 class="preview-title">分类结果提示预览</h1>
+    <p class="preview-note">静态预览，不调用 AI，不消耗 token。</p>
+
+    <div class="section-label">成功</div>
+    <aside class="classify-result" role="status">
+      <div class="classify-result-head"><strong>重新分类结果</strong><span>已完成</span></div>
+      <div class="classify-result-stats"><span><b>120</b>已处理</span><span><b>0</b>失败</span></div>
+    </aside>
+
+    <div class="section-label">部分失败</div>
+    <aside class="classify-result has-error" role="status">
+      <div class="classify-result-head"><strong>重新分类结果</strong><span>部分失败</span></div>
+      <div class="classify-result-stats"><span><b>113</b>已处理</span><span><b>7</b>失败</span><span class="classify-result-skip"><b>4</b>条跳过</span></div>
+      <div class="classify-result-error"><strong>AI 服务余额不足</strong><span>请检查 LLM 服务商账户余额或更换 API Key。</span><small>第一条失败条目：美团图灵团队 Agent 评测方法论</small></div>
+      <small class="classify-result-more">另有 6 条失败，可查看服务设置或稍后重试。</small>
+    </aside>
+
+    <div class="section-label">全部失败</div>
+    <aside class="classify-result has-error" role="status">
+      <div class="classify-result-head"><strong>重新分类结果</strong><span>部分失败</span></div>
+      <div class="classify-result-stats"><span><b>0</b>已处理</span><span><b>127</b>失败</span></div>
+      <div class="classify-result-error"><strong>网络连接失败</strong><span>无法连接 AI 服务，请检查网络、代理或重启 Catch。</span><small>第一条失败条目：Apple 2025环境报告设计拆解</small></div>
+    </aside>
+
+    <div class="section-label">一键补打成功</div>
+    <aside class="classify-result" role="status">
+      <div class="classify-result-head"><strong>补打标签结果</strong><span>已完成</span></div>
+      <div class="classify-result-stats"><span><b>18</b>已处理</span><span><b>0</b>失败</span></div>
+    </aside>
+  </main>
+</body>
+</html>

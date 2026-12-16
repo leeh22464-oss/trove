@@ -13,6 +13,7 @@ export const state = {
   counts: { inbox: 0, all: 0, favorite: 0, trash: 0 },
   expanded: new Set(JSON.parse(localStorage.getItem('catch.expanded') || '[]')),
   colsOpen: false,          // 集合分组展开状态：默认收起，仅在本次会话内记忆
+  promptsOpen: false,       // prompt 分组：默认收起，仅本次会话内记忆
   settings: {},
   savedSearches: JSON.parse(localStorage.getItem('catch.savedSearches') || '[]'),
 };

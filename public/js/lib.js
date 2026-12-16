@@ -1,5 +1,6 @@
 import { marked } from '/vendor/marked/marked.esm.js';
 import DOMPurify from '/vendor/dompurify/purify.es.mjs';
+import { initLiquidChrome } from './liquidChrome.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -116,21 +117,43 @@ export function debounce(fn, ms) {
 
 let backdropBound = false;
 
+// 液态金属背景单例：所有浮层共用一份。
+// dialog 的 close 事件异步派发，close→open 同步连发时旧 close 会晚到；
+// 因此用 hold/drop + 延迟校验：close 后等一拍，弹窗没重开才真正拆背景
+const chromeBg = { host: null, stop: null, on: false };
+function chromeBgHold() {
+  if (chromeBg.on) return;
+  chromeBg.on = true;
+  if (!chromeBg.host) {
+    chromeBg.host = document.createElement('div');
+    chromeBg.host.className = 'ft-host'; chromeBg.host.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(chromeBg.host);
+    chromeBg.stop = initLiquidChrome(chromeBg.host, { color: '#9ecb6a', speed: 0.25, amplitude: 0.4, detail: 5, thickness: 1.1, depth: 1, roughness: 0.35, exposure: 1.1, interactive: true, rippleStrength: 1, tilt: 1 });
+  }
+}
+function chromeBgDrop() {
+  if (!chromeBg.on) return;
+  chromeBg.on = false;
+  chromeBg.stop?.(); chromeBg.stop = null;
+  chromeBg.host?.remove(); chromeBg.host = null;
+}
+
 export function openDialog({ title, body, foot = '', onMount, wide = false, cls = '', compact = false }) {
   const dlg = $('#dlg');
-  dlg.className = 'dlg' + (cls ? ' ' + cls : '') + (compact ? ' compact' : '');
+  dlg.className = 'dlg wa-dark' + (cls ? ' ' + cls : '') + (compact ? ' compact' : '');
   dlg.style.width = wide ? 'min(960px, 96vw)' : compact ? 'min(340px, 92vw)' : '';
   const head = title !== null && title !== undefined ? `<div class="dlg-head"><h2>${esc(title)}</h2><button class="icon-btn" type="button" data-close aria-label="关闭">${icon('x')}</button></div>` : '';
   dlg.innerHTML = `${head}${cls === 'pal' ? body : `<div class="dlg-body">${body}</div>`}${foot ? `<div class="dlg-foot">${foot}</div>` : ''}`;
   dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dlg.close()));
-  dlg.addEventListener('close', () => { dlg._ft?.(); dlg._ft = null; }, { once: true });
   if (!backdropBound) {
     backdropBound = true;
     let downOnBackdrop = false;
     dlg.addEventListener('pointerdown', (e) => { downOnBackdrop = e.target === dlg; });
     dlg.addEventListener('click', (e) => { if (downOnBackdrop && e.target === dlg) dlg.close(); downOnBackdrop = false; });
+    dlg.addEventListener('close', () => { dlg._ft?.(); dlg._ft = null; setTimeout(() => { if (!dlg.open) chromeBgDrop(); }, 0); });
   }
   if (!dlg.open) dlg.showModal();
+  chromeBgHold();
   onMount?.(dlg);
   return dlg;
 }
