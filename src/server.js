@@ -240,7 +240,7 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
     for (const k of ['title', 'content', 'summary', 'kind', 'lang']) {
       if (b[k] !== undefined) { fields.push(`${k}=?`); params.push(String(b[k])); }
     }
-    if (b.status !== undefined && ['inbox', 'curated', 'archived', 'trash'].includes(b.status)) {
+    if (b.status !== undefined && ['inbox', 'curated', 'trash'].includes(b.status)) {
       fields.push('status=?'); params.push(b.status);
       if (b.status === 'trash') fields.push("deleted_at=datetime('now')");
       else fields.push('deleted_at=NULL');
@@ -337,7 +337,7 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
     props.merge_created_at = new Date().toISOString();
     theDb.prepare('UPDATE items SET props_json=? WHERE id=?').run(JSON.stringify(props), item.id);
     for (const src of rows) {
-      theDb.prepare("UPDATE items SET status='archived', updated_at=datetime('now') WHERE id=?").run(src.id);
+      theDb.prepare("UPDATE items SET status='trash', deleted_at=datetime('now'), updated_at=datetime('now') WHERE id=?").run(src.id);
       theDb.prepare('INSERT OR IGNORE INTO links(src_id,dst_id) VALUES(?,?)').run(src.id, item.id);
       theStore.ftsUpdate(src.id);
     }
@@ -345,7 +345,7 @@ export async function buildApp({ db = null, store = null, llm = null, ocr = null
     runner.enqueue(item.id, 'classify');
     emit('items', { ids: [...ids, item.id] });
     emit('item', { id: item.id });
-    return { ok: true, item: capture.getItem(item.id), archived: ids };
+    return { ok: true, item: capture.getItem(item.id), trashed: ids };
   });
 
   app.post('/api/classify/plans', async (req) => plans.create(req.body || {}));

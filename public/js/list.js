@@ -31,8 +31,7 @@ function listUrl() {
   let q = buildQuery();
   if (v.type === 'trash') p.set('status', 'trash');
   else if (v.type === 'inbox') q = `status:inbox ${q}`;
-  else if (v.type === 'archived') q = `status:archived ${q}`;
-  // 全部：不传 status，走默认 active = inbox+curated，归档不进全部
+  // 全部：不传 status，走默认 active = inbox+curated
   else if (v.type === 'tag' || v.type === 'favorite') p.set('status', 'all');
   if (v.type === 'favorite') q = `is:favorite ${q}`;
   return `/api/items?${p}&q=${encodeURIComponent(q.trim())}`;
@@ -54,12 +53,12 @@ export async function loadList({ keepSelection = true, skeleton = false } = {}) 
   if (v.type === 'collection') {
     const all = await get(`/api/collections/${v.id}/items`);
     const q = state.q.trim().toLowerCase();
-    rows = all.filter((r) => (!state.kind || r.kind === state.kind) && (!q || `${r.title} ${r.content}`.toLowerCase().includes(q)) && r.status !== 'trash' && r.status !== 'archived');
+    rows = all.filter((r) => (!state.kind || r.kind === state.kind) && (!q || `${r.title} ${r.content}`.toLowerCase().includes(q)) && r.status !== 'trash');
     total = rows.length;
   } else if (v.type === 'prompt') {
     const all = await get('/api/items?q=' + encodeURIComponent('kind:prompt') + '&limit=200');
     const q = state.q.trim().toLowerCase();
-    rows = all.rows.filter((r) => (!v.kind || promptCatOf(r) === v.kind) && (!q || `${r.title} ${r.content}`.toLowerCase().includes(q)) && r.status !== 'trash' && r.status !== 'archived');
+    rows = all.rows.filter((r) => (!v.kind || promptCatOf(r) === v.kind) && (!q || `${r.title} ${r.content}`.toLowerCase().includes(q)) && r.status !== 'trash');
     total = rows.length;
   } else {
     ({ rows, total } = await get(listUrl()));
@@ -79,13 +78,13 @@ export async function loadList({ keepSelection = true, skeleton = false } = {}) 
   emit('list-loaded');
 }
 
-const VIEW_TITLE = { inbox: '收件箱', all: '全部', favorite: '收藏', archived: '归档', trash: '回收站', prompt: 'prompt' };
+const VIEW_TITLE = { inbox: '收件箱', all: '全部', favorite: '收藏', trash: '回收站', prompt: 'prompt' };
 const PROMPT_LABEL = { image: '图片生成', video: '视频生成', copy: '文案', code: '代码', other: '其他' };
 function metaName() {
   const v = state.view;
   return v.type === 'tag' ? `#${v.name}` : v.type === 'collection' ? v.name : v.type === 'prompt' ? `prompt · ${PROMPT_LABEL[v.kind] || v.kind}` : VIEW_TITLE[v.type] || '';
 }
-const VIEW_HINT = { inbox: '待整理', all: '未归档', favorite: '星标', archived: '已收起，可随时取回', trash: '可恢复或清空' };
+const VIEW_HINT = { inbox: '待整理', all: '未删除', favorite: '星标', trash: '可恢复或清空' };
 
 function countTo(el, to) {
   const from = shownTotal;
@@ -114,7 +113,7 @@ function emptyHtml() {
   if (state.q.trim() || state.kind) return `<h3>没有匹配的条目</h3><p>换个关键词，或清除筛选再试。</p><button class="btn" type="button" id="btnClear">清除搜索和筛选</button>`;
   if (v.type === 'trash') return `<h3>回收站是空的</h3><p>删除的条目会先放在这里。</p>`;
   if (v.type === 'favorite') return `<h3>还没有收藏</h3><p>在详情里点星标，常用的 prompt 会出现在这里。</p>`;
-  if (v.type === 'archived') return `<h3>归档是空的</h3><p>归档的条目会收在这里，不再出现在收件箱和全部里。</p>`;
+
   if (v.type === 'inbox') return `<h3>收件箱是空的</h3><p>在下方粘贴文本、链接或截图，抓到的内容会先进入这里。</p><button class="btn primary" type="button" id="btnFocusCap">开始抓取</button>`;
   return `<h3>这里还没有内容</h3><p>在下方抓取栏粘贴文本、链接或截图开始收集。</p><button class="btn primary" type="button" id="btnFocusCap">开始抓取</button>`;
 }
@@ -186,7 +185,7 @@ export function renderBatchBar() {
   bar.innerHTML = n ? `<span class="b-n">${n} 项</span>
     ${trash
       ? `<button class="bb" type="button" data-act="restore" data-tip="恢复">${icon('undo-2')}</button><button class="bb danger" type="button" data-act="delete" data-tip="永久删除">${icon('trash-2')}</button>`
-      : `<button class="bb" type="button" data-act="merge" data-tip="合并成一条">${icon('merge')}</button><button class="bb" type="button" data-act="tag" data-tip="加标签">${icon('hash')}</button><button class="bb" type="button" data-act="fav" data-tip="收藏">${icon('star')}</button><button class="bb" type="button" data-act="archive" data-tip="归档">${icon('archive')}</button><button class="bb danger" type="button" data-act="trash" data-tip="回收站">${icon('trash-2')}</button>`}
+      : `<button class="bb" type="button" data-act="merge" data-tip="合并成一条">${icon('merge')}</button><button class="bb" type="button" data-act="tag" data-tip="加标签">${icon('hash')}</button><button class="bb" type="button" data-act="fav" data-tip="收藏">${icon('star')}</button><button class="bb danger" type="button" data-act="trash" data-tip="回收站">${icon('trash-2')}</button>`}
     <span class="b-div"></span><button class="bb ghost" type="button" data-act="clear" data-tip="取消">${icon('x')}</button>` : '';
 }
 
@@ -270,7 +269,6 @@ export function initList() {
         foot: `<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" id="btOk">应用</button>`,
         onMount: (d) => { $('#btOk', d).onclick = () => { const t = $('#btTag', d).value.trim(); if (t) { closeDialog(); batch('tag', { tag: t }); } }; $('#btTag', d).focus(); } });
     } else if (a === 'fav') batch('favorite');
-    else if (a === 'archive') batch('status', { status: 'archived' });
     else if (a === 'trash') batch('status', { status: 'trash' });
     else if (a === 'restore') batch('status', { status: 'inbox' });
     else if (a === 'merge') {
@@ -279,7 +277,7 @@ export function initList() {
       const mergedText = items.map((it, i) => `【${i + 1}｜${it.title || '未命名'}】\n${it.content || ''}`).join('\n\n');
       openDialog({
         title: `合并 ${items.length} 条`, wide: true,
-        body: `<div class="clip-merge-list">${items.map((it, i) => `<div class="clip-merge-row"><span><strong>${esc(it.title || '(未命名)')}</strong><small>${esc(it.source_platform || it.source_url || '本地条目')}</small><span>${esc((it.summary || it.content || '').slice(0, 100))}${(it.summary || it.content || '').length > 100 ? '…' : ''}</span></span></div>`).join('')}</div><label class="clip-merge-label" for="mergePreview">合并正文（会重新清洗排版）</label><textarea id="mergePreview" class="clip-merge-text" spellcheck="false">${esc(mergedText)}</textarea><p class="hint" style="margin-top:8px;color:var(--c-text-3);font-size:12px">原条目会保留为已归档，合并条目详情里可查看每条来源和原文。</p>`,
+        body: `<div class="clip-merge-list">${items.map((it, i) => `<div class="clip-merge-row"><span><strong>${esc(it.title || '(未命名)')}</strong><small>${esc(it.source_platform || it.source_url || '本地条目')}</small><span>${esc((it.summary || it.content || '').slice(0, 100))}${(it.summary || it.content || '').length > 100 ? '…' : ''}</span></span></div>`).join('')}</div><label class="clip-merge-label" for="mergePreview">合并正文（会重新清洗排版）</label><textarea id="mergePreview" class="clip-merge-text" spellcheck="false">${esc(mergedText)}</textarea><p class="hint" style="margin-top:8px;color:var(--c-text-3);font-size:12px">原条目会移入回收站（可恢复），合并条目详情里可查看每条来源和原文。</p>`,
         foot: `<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" id="mergeOk">合并并重新整理</button>`,
         onMount: (d) => {
           $('#mergeOk', d).onclick = async (e) => {

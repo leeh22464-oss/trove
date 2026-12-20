@@ -531,7 +531,7 @@ function openMore(anchor) {
   const items = [
     ['kind', '改类型…', 'tag'], ['collection', '加入集合…', 'folder'], ['addimg', '添加图片…', 'image'], ['reclean', isComments ? '重新清洗评论…' : '重新清洗…', 'sparkles'], ['reclassify', isComments ? '重新总结评论' : '重新生成建议标签', 'refresh-cw'],
     ['exportPdf', '导出 PDF', 'download'], ['exportDoc', '导出 Word', 'file-text'],
-    ['smartfig', '智能插图…', 'image'], ['diagram', '生成图解…', 'sparkles'], ['archive', it.status === 'archived' ? '取消归档' : '归档', 'archive'], ['trash', '移到回收站', 'trash-2'],
+    ['smartfig', '智能插图…', 'image'], ['diagram', '生成图解…', 'sparkles'], ['trash', '移到回收站', 'trash-2'],
   ];
   menu.innerHTML = items.map(([k, l, ic]) => `<button class="nav-item" role="menuitem" type="button" data-act="${k}">${icon(ic)}<span>${l}</span></button>`).join('');
   document.body.append(menu);
@@ -547,9 +547,6 @@ function openMore(anchor) {
       await patch(`/api/items/${it.id}`, { status: 'trash' });
       toast('已移到回收站', { action: '撤销', onAction: async () => { await post(`/api/items/${it.id}/restore`); emit('refresh'); } });
       emit('deselect'); emit('refresh');
-    } else if (act === 'archive') {
-      await patch(`/api/items/${it.id}`, { status: it.status === 'archived' ? 'inbox' : 'archived' });
-      toast(it.status === 'archived' ? '已取消归档' : '已归档'); emit('refresh'); await showItem(it.id);
     } else if (act === 'reclassify') {
       await post(`/api/items/${it.id}/reclassify`);
       toast(isComments ? '已排队，正在总结评论…' : '已排队，完成后可在「分类方案」里查看建议'); emit('refresh');

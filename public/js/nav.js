@@ -5,7 +5,6 @@ const SYSTEM = [
   { type: 'inbox', label: '收件箱', icon: 'inbox', badge: true },
   { type: 'all', label: '全部', icon: 'layers' },
   { type: 'favorite', label: '收藏', icon: 'star' },
-  { type: 'archived', label: '归档', icon: 'archive' },
 ];
 
 // prompt 分类：props.prompt_cat（LLM/规则写入）优先，否则用 collection_hint+标题 正则兜底
@@ -25,19 +24,18 @@ export function promptCatOf(p) {
 }
 
 export async function refreshNav() {
-  const [tags, cols, inbox, all, fav, trash, archived, prompts] = await Promise.all([
+  const [tags, cols, inbox, all, fav, trash, prompts] = await Promise.all([
     get('/api/tags'), get('/api/collections'),
     get('/api/items?q=' + encodeURIComponent('status:inbox') + '&limit=1'),
     get('/api/items?limit=1'),
     get('/api/items?q=' + encodeURIComponent('is:favorite') + '&limit=1'),
     get('/api/items?status=trash&limit=1'),
-    get('/api/items?q=' + encodeURIComponent('status:archived') + '&limit=1'),
     get('/api/items?q=' + encodeURIComponent('kind:prompt') + '&limit=200'),
   ]);
   state.tags = tags.tags;
   state.pendingTags = tags.pending;
   state.collections = cols;
-  state.counts = { inbox: inbox.total, all: all.total, favorite: fav.total, trash: trash.total, archived: archived.total };
+  state.counts = { inbox: inbox.total, all: all.total, favorite: fav.total, trash: trash.total };
   state.prompts = prompts.rows || [];
   renderNav();
 }
